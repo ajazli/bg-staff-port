@@ -116,19 +116,13 @@ function ClockTab({ userId, user, db, helpers, clockSession, onClockIn, onBreakS
     if (onLeave) return 'You are on approved leave today. Contact your manager if this needs to change.'
 
     if (!todayShift) return 'You are not scheduled to work today.'
-    const { startTime, endTime } = todayShift
-    if (startTime && endTime) {
-      // Use Intl to extract SGT hour+minute correctly on any device timezone
+    const { endTime } = todayShift
+    if (endTime) {
       const sgFmt   = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Singapore', hour: '2-digit', minute: '2-digit', hour12: false })
       const sgParts = sgFmt.formatToParts(new Date())
       const nowMins = Number(sgParts.find(p => p.type === 'hour').value) * 60 + Number(sgParts.find(p => p.type === 'minute').value)
       const toM     = (t) => { const [h,m] = t.split(':').map(Number); return h*60+m }
-      const padT    = (m) => `${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`
-      const startM  = toM(startTime)
-      const endM    = toM(endTime)
-      const openM   = startM - 60
-      if (nowMins < openM)   return `Clock-in opens at ${padT(openM)} — your shift starts at ${startTime}.`
-      if (nowMins >= endM)   return `Your shift ended at ${endTime}.`
+      if (nowMins >= toM(endTime)) return `Your shift ended at ${endTime}.`
     }
     return null
   })()

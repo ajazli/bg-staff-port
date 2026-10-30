@@ -9,10 +9,6 @@ function toMins(timeStr) {
   const [h, m] = timeStr.split(':').map(Number)
   return h * 60 + m
 }
-function padTime(mins) {
-  return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`
-}
-const CLOCK_IN_EARLY_MINS = 60  // allow clock-in this many minutes before shift start
 
 router.post('/clock-in', async (req, res) => {
   try {
@@ -40,17 +36,9 @@ router.post('/clock-in', async (req, res) => {
 
       const shift = shiftRows[0]
 
-      // 2. Shift timing: allow from CLOCK_IN_EARLY_MINS before start up to shift end
+      // 2. Shift timing: block clock-in after shift has ended
       if (shift.start_time && shift.end_time) {
-        const startMins = toMins(shift.start_time)
-        const endMins   = toMins(shift.end_time)
-        const openMins  = startMins - CLOCK_IN_EARLY_MINS
-
-        if (nowMins < openMins) {
-          return res.status(403).json({
-            error: `Too early — clock-in opens at ${padTime(openMins)} (${CLOCK_IN_EARLY_MINS} min before your ${shift.start_time} shift).`
-          })
-        }
+        const endMins = toMins(shift.end_time)
         if (nowMins >= endMins) {
           return res.status(403).json({
             error: `Your shift ended at ${shift.end_time}. Contact your manager if this is an error.`
