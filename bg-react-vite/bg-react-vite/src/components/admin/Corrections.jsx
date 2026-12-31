@@ -32,7 +32,7 @@ export default function Corrections({ db, uid, helpers, correctClockIn, removeCl
           {day && (
             <>
               <h2 className="card-title">{day.record ? 'Correct' : 'Add'} clock-in, {shortDay(date)}</h2>
-              <small className="muted-copy">{day.shift ? `Rostered ${day.shift.startTime}–${day.shift.endTime}` : 'No shift rostered'}{day.leave ? `, on ${day.leave.type}` : ''}</small>
+              <small className="muted-copy">{day.shift?.startTime ? `Rostered ${day.shift.startTime}–${day.shift.endTime}` : day.shift ? 'Shift added at clock-in' : 'No shift rostered'}{day.leave ? `, on ${day.leave.type}` : ''}</small>
               <label className="field"><span>Correct time</span><input type="time" value={form.inTime} onChange={(e) => setForm({ ...form, inTime: e.target.value })} /></label>
               <label className="field"><span>Branch</span>
                 <select value={form.branchId} onChange={(e) => setForm({ ...form, branchId: e.target.value })}><option value="">Choose</option>{db.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label>

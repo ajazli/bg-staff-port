@@ -8,9 +8,14 @@ export function metresBetween(lat1, lng1, lat2, lng2) {
   return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
 }
 
+// Days when staff may clock in without a shift; one is added for them as they clock in.
+// Every other day needs a shift. Dates are separated by commas.
+export const OPEN_DAYS = (process.env.OPEN_CLOCK_IN_DAYS ?? '2027-01-01').split(',').map((d) => d.trim()).filter(Boolean)
+
 // Lateness is measured from the rostered shift. The usual hours on the profile are
-// only used if the shift has no times.
+// only used if the shift has no times. A shift added at clock-in has no start to be late for.
 export function timing(shift, user, inTime) {
+  if (shift?.source === 'clockin') return { start: '', end: '', late: 0, isLate: false }
   const start = shift ? shift.start_time || user?.expected_start || '' : ''
   const end   = shift ? shift.end_time   || user?.expected_end   || '' : ''
   const late  = start ? Math.max(0, toMins(inTime) - toMins(start)) : 0

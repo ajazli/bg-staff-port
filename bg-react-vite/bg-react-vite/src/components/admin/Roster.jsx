@@ -11,8 +11,8 @@ function ShiftCell({ s, helpers, extra }) {
   const tpl = helpers.getShiftTemplate(s.templateId)
   const color = tpl?.color || '#7986CB'
   return (
-    <span className="shift-cell" title={`${s.startTime}–${s.endTime}`} style={{ borderLeftColor: color, background: `${color}22` }}>
-      <b>{tpl?.name || 'Custom'}</b><small>{helpers.getBranch(s.branchId)?.name || 'No branch'}</small>{extra}
+    <span className="shift-cell" title={s.startTime ? `${s.startTime}–${s.endTime}` : undefined} style={{ borderLeftColor: color, background: `${color}22` }}>
+      <b>{tpl?.name || (s.source === 'clockin' ? 'Added at clock-in' : 'Custom')}</b><small>{helpers.getBranch(s.branchId)?.name || 'No branch'}</small>{extra}
     </span>
   )
 }

@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { pool, transaction } from '../db.js'
 import { authenticate, requireAdmin } from '../middleware/auth.js'
-import { creditHoliday, metresBetween, removeHolidayCredit, timing } from '../clock.js'
+import { OPEN_DAYS, creditHoliday, metresBetween, removeHolidayCredit, timing } from '../clock.js'
 import { isDate, isTime, sgNow, toMins } from '../time.js'
 
 const router = Router()
@@ -16,16 +16,16 @@ router.post('/clock-in', async (req, res) => {
     if (!branch) return res.status(400).json({ error: 'Branch not found' })
 
     const now = sgNow()
-    const { rows: [shift] } = await pool.query('SELECT * FROM schedules WHERE user_id=$1 AND date=$2', [uid, now.date])
+    let { rows: [shift] } = await pool.query('SELECT * FROM schedules WHERE user_id=$1 AND date=$2', [uid, now.date])
     const hasLocation = branch.lat !== null && branch.lng !== null
     let locOk = false
 
     if (req.user.role !== 'admin') {
-      // 1. Must have a shift scheduled today
-      if (!shift) return res.status(403).json({ error: 'You are not scheduled to work today.' })
+      // 1. Must have a shift scheduled today, except on an open day
+      if (!shift && !OPEN_DAYS.includes(now.date)) return res.status(403).json({ error: 'You are not scheduled to work today.' })
 
       // 2. Blocked once the shift has ended. There is no earliest time.
-      if (shift.start_time && shift.end_time && now.mins >= toMins(shift.end_time)) {
+      if (shift?.start_time && shift.end_time && now.mins >= toMins(shift.end_time)) {
         return res.status(403).json({ error: `Your shift ended at ${shift.end_time}. Contact your manager if this is an error.` })
       }
 
@@ -52,9 +52,16 @@ router.post('/clock-in', async (req, res) => {
     }
 
     const { rows: [user] } = await pool.query('SELECT expected_start, expected_end FROM users WHERE id=$1', [uid])
-    const t = timing(shift, user, now.time)
 
     const result = await transaction(async (client) => {
+      if (!shift && req.user.role !== 'admin') {
+        await client.query(
+          `INSERT INTO schedules (user_id, date, branch_id, note, source) VALUES ($1,$2,$3,'Added at clock-in','clockin')
+           ON CONFLICT (user_id, date) DO NOTHING`, [uid, now.date, branch.id]
+        );
+        ({ rows: [shift] } = await client.query('SELECT * FROM schedules WHERE user_id=$1 AND date=$2', [uid, now.date]))
+      }
+      const t = timing(shift, user, now.time)
       // The first clock-in of the day is the one that counts.
       const { rows: [added] } = await client.query(
         `INSERT INTO attendance
@@ -176,6 +183,7 @@ router.delete('/:userId/:date', requireAdmin, async (req, res) => {
       const { rows: [gone] } = await client.query('DELETE FROM attendance WHERE user_id=$1 AND date=$2 RETURNING in_time, ph_credit_added', [userId, date])
       if (!gone) return false
       if (gone.ph_credit_added) await removeHolidayCredit(client, userId)
+      await client.query(`DELETE FROM schedules WHERE user_id=$1 AND date=$2 AND source='clockin'`, [userId, date])
       if (date === sgNow().date) await client.query('DELETE FROM active_sessions WHERE user_id=$1', [userId])
       await logChange(client, userId, date, gone.in_time, null, reason, req.user.userId)
       return true

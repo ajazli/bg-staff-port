@@ -23,7 +23,7 @@ function AttendancePanel({ db, helpers, live = false }) {
     Object.entries(db.activeSessions || {}).map(([uid, session]) => {
       const user       = db.users[uid]
       const todayShift = helpers.getTodayShift(uid)
-      const expStart   = todayShift?.startTime || user?.expectedStart || ''
+      const expStart   = todayShift?.source === 'clockin' ? '' : todayShift?.startTime || user?.expectedStart || ''
       let lateMin = 0
       if (expStart && session.startedAt) {
         const clockedAt = new Date(session.startedAt)
@@ -1456,7 +1456,7 @@ export default function AdminPortal({ state }) {
     Object.entries(db.activeSessions).forEach(([uid, session]) => {
       const user     = db.users[uid]
       const shift    = helpers.getTodayShift(uid)
-      const expStart = shift?.startTime || user?.expectedStart || ''
+      const expStart = shift?.source === 'clockin' ? '' : shift?.startTime || user?.expectedStart || ''
       if (!expStart || !session.startedAt) return
       const clockedAt = new Date(session.startedAt)
       const lateMin = Math.max(0, timeStrToMinutes(sgTime(clockedAt)) - timeStrToMinutes(expStart))

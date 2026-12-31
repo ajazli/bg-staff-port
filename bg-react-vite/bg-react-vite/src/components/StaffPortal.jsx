@@ -93,7 +93,7 @@ function ClockTab({ userId, user, db, helpers, clockSession, onClockIn, onBreakS
     )
     if (onLeave) return 'You are on approved leave today. Contact your manager if this needs to change.'
 
-    if (!todayShift) return 'You are not scheduled to work today.'
+    if (!todayShift) return db.openDays?.includes(todayDate) ? null : 'You are not scheduled to work today.'
     const { endTime } = todayShift
     if (endTime) {
       const sgFmt   = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Singapore', hour: '2-digit', minute: '2-digit', hour12: false })
@@ -116,7 +116,7 @@ function ClockTab({ userId, user, db, helpers, clockSession, onClockIn, onBreakS
             <span>{todayBranch?.name || '—'}{todayShift.note ? ` · ${todayShift.note}` : ''}</span>
           </div>
         )
-        : <div className="info-panel">You have no shift today.</div>}
+        : <div className="info-panel">You have no shift today.{db.openDays?.includes(todayStr()) && !clockSession.active ? ' You can still clock in, and one will be added for you.' : ''}</div>}
 
       <div className="panel clock-panel">
         <LiveClock />

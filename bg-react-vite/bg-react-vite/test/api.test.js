@@ -15,7 +15,7 @@ const URL_ = `http://localhost:${PORT}/api`
 const HERE = { lat: 1.30215, lng: 103.90879 }   // branch b1
 const today = sgNow().date
 const db = new pg.Client({ connectionString: DB })
-let server
+let server, openServer
 const t = {}
 
 async function call(method, path, body, token, headers = {}) {
@@ -38,7 +38,7 @@ before(async () => {
   const { rowCount } = await db.query(`SELECT 1 FROM information_schema.tables WHERE table_schema='public'`)
   if (rowCount) throw new Error('The test database is not empty.')
   server = spawn('node', [new URL('../server/index.js', import.meta.url).pathname], {
-    env: { ...process.env, DATABASE_URL: DB, PORT, JWT_SECRET: 'test', NODE_ENV: 'test', BACKUP_BUCKET: '', FILES_BUCKET: '' }, stdio: ['ignore', 'ignore', 'inherit'],
+    env: { ...process.env, DATABASE_URL: DB, PORT, JWT_SECRET: 'test', NODE_ENV: 'test', BACKUP_BUCKET: '', FILES_BUCKET: '', OPEN_CLOCK_IN_DAYS: '' }, stdio: ['ignore', 'ignore', 'inherit'],
   })
   for (let i = 0; i < 80; i++) {
     if (await fetch(`${URL_}/health`).then((r) => r.ok, () => false)) break
@@ -48,7 +48,7 @@ before(async () => {
   t.alice = await login('alice', 'pass123')
   t.carol = await login('carol', 'carol123')
 })
-after(async () => { server?.kill(); await db.end() })
+after(async () => { server?.kill(); openServer?.kill(); await db.end() })
 
 test('one-time PIN: needed, checked, works once', async () => {
   const none = await call('POST', '/auth/setup-password', { userId: 'bob', password: 'bobpass1' })
@@ -107,6 +107,42 @@ test('clock-in rules', async () => {
   assert.equal(rec.in_time, '00:05', 'the first clock-in is kept')
   assert.equal(rec.expected_start, '00:00', 'lateness uses the rostered shift, not the profile')
   assert.equal(rec.loc_ok, true)
+})
+
+test('open day: clocking in without a shift adds one, other checks still apply', async () => {
+  const port = Number(PORT) + 1
+  openServer = spawn('node', [new URL('../server/index.js', import.meta.url).pathname], {
+    env: { ...process.env, DATABASE_URL: DB, PORT: port, JWT_SECRET: 'test', NODE_ENV: 'test', BACKUP_BUCKET: '', FILES_BUCKET: '', OPEN_CLOCK_IN_DAYS: `2020-01-01, ${today}` }, stdio: 'ignore',
+  })
+  for (let i = 0; i < 80 && !(await fetch(`http://localhost:${port}/api/health`).then((r) => r.ok, () => false)); i++) await new Promise((r) => setTimeout(r, 100))
+  const at = async (body) => {
+    const res = await fetch(`http://localhost:${port}/api/attendance/clock-in`, { method: 'POST', body: JSON.stringify({ branchId: 'b1', ...body }), headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t.bob}` } })
+    return { status: res.status, body: await res.json() }
+  }
+  const shifts = () => q('SELECT * FROM schedules WHERE user_id=$1 AND date=$2', ['bob', today])
+  await db.query(`DELETE FROM schedules WHERE user_id='bob' AND date=$1`, [today])
+  await db.query(`UPDATE users SET expected_start='00:00' WHERE id='bob'`)
+
+  assert.equal((await call('POST', '/attendance/clock-in', { branchId: 'b1', ...HERE }, t.bob)).status, 403, 'a normal day still needs a shift')
+  assert.equal((await at({ lat: 1.35, lng: 103.9 })).status, 403)
+  await db.query(`INSERT INTO leaves (user_id,type,start_date,end_date,days,status) VALUES ('bob','Annual Leave',$1,$1,1,'approved')`, [today])
+  assert.match((await at(HERE)).body.error, /approved leave/)
+  await db.query(`DELETE FROM leaves WHERE user_id='bob'`)
+  assert.equal((await shifts()).length, 0, 'a refused clock-in adds nothing')
+
+  assert.deepEqual((await Promise.all([at(HERE), at(HERE)])).map((r) => r.status), [200, 200])
+  const [added, ...more] = await shifts()
+  assert.deepEqual([added.source, added.branch_id, added.start_time, more.length], ['clockin', 'b1', null, 0])
+  const record = async () => (await q('SELECT * FROM attendance WHERE user_id=$1 AND date=$2', ['bob', today]))[0]
+  assert.equal((await record()).is_late, false, 'never late without a set start')
+  await call('PUT', `/attendance/bob/${today}`, { inTime: '00:00', reason: 'x' }, t.admin)
+  assert.equal((await record()).is_late, false)
+
+  await call('DELETE', `/attendance/bob/${today}`, { reason: 'x' }, t.admin)
+  assert.equal((await shifts()).length, 0, 'removing the clock-in removes its shift')
+  await shift('bob', today, 'b1', '00:00', '00:00')
+  assert.match((await at(HERE)).body.error, /shift ended/, 'people with a shift follow it as usual')
+  await db.query(`DELETE FROM schedules WHERE user_id='bob' AND date=$1`, [today])
 })
 
 test('corrections keep the original and handle holidays', async () => {

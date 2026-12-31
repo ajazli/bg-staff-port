@@ -90,7 +90,7 @@ export default function MonthlyReport({ db, helpers, addHolidayDay }) {
               <h2>{r.name}</h2><p>{monthName(month)} · {where} · {r.onTime} on time, {r.late} late, {r.missed} missed, {r.leaveDays} leave days</p>
               <table><thead><tr><th>Date</th><th>Shift</th><th>Branch</th><th>Clocked in</th><th>Result</th></tr></thead>
                 <tbody>{r.days.filter((d) => WORDS[d.status]).map((d) => (
-                  <tr key={d.date}><td>{shortDay(d.date)}{holidayName(d.date) ? ' (PH)' : ''}</td><td>{d.shift ? `${d.shift.startTime}–${d.shift.endTime}` : '—'}</td>
+                  <tr key={d.date}><td>{shortDay(d.date)}{holidayName(d.date) ? ' (PH)' : ''}</td><td>{d.shift?.startTime ? `${d.shift.startTime}–${d.shift.endTime}` : d.shift?.note || '—'}</td>
                     <td>{d.record?.branchName || helpers.getBranch(d.shift?.branchId)?.name || '—'}</td><td>{d.record ? `${d.record.in}${d.record.corrected ? '*' : ''}` : '—'}</td>
                     <td>{WORDS[d.status]}{d.record?.lateMinutes ? ` ${d.record.lateMinutes} min` : ''}{d.leave ? ` (${d.leave.type})` : ''}</td></tr>
                 ))}</tbody></table>

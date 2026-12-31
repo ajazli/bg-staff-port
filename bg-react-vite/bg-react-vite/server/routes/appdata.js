@@ -1,5 +1,6 @@
 import fs from 'fs'
 import { Router } from 'express'
+import { OPEN_DAYS } from '../clock.js'
 import { pool } from '../db.js'
 import { authenticate } from '../middleware/auth.js'
 import { fileUrl } from '../files.js'
@@ -286,6 +287,7 @@ router.get('/', authenticate, async (req, res) => {
 
     res.json({
       appVersion,
+      openDays: OPEN_DAYS,
       users,
       branches:       branchesRes.rows.map((b) => ({ ...b, lat: b.lat ? Number(b.lat) : null, lng: b.lng ? Number(b.lng) : null })),
       shiftTemplates: templatesRes.rows.map(transformTemplate),
