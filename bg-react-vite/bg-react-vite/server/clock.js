@@ -8,9 +8,15 @@ export function metresBetween(lat1, lng1, lat2, lng2) {
   return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
 }
 
-// Days when staff may clock in without a shift; one is added for them as they clock in.
-// Every other day needs a shift. Dates are separated by commas.
-export const OPEN_DAYS = (process.env.OPEN_CLOCK_IN_DAYS ?? '2027-01-01').split(',').map((d) => d.trim()).filter(Boolean)
+// Each person's first clock-in from this day on works without a shift; one is added for them.
+// After that they need a shift. An empty value turns this off.
+const FIRST_CLOCK_IN_FROM = process.env.FIRST_CLOCK_IN_FROM ?? '2027-01-01'
+
+export async function isFirstClockIn(db, userId, today) {
+  if (!FIRST_CLOCK_IN_FROM || today < FIRST_CLOCK_IN_FROM) return false
+  const { rowCount } = await db.query('SELECT 1 FROM attendance WHERE user_id=$1 AND date >= $2 LIMIT 1', [userId, FIRST_CLOCK_IN_FROM])
+  return !rowCount
+}
 
 // Lateness is measured from the rostered shift. The usual hours on the profile are
 // only used if the shift has no times. A shift added at clock-in has no start to be late for.

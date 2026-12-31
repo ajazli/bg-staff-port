@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { pool, transaction } from '../db.js'
 import { authenticate, requireAdmin } from '../middleware/auth.js'
-import { OPEN_DAYS, creditHoliday, metresBetween, removeHolidayCredit, timing } from '../clock.js'
+import { creditHoliday, isFirstClockIn, metresBetween, removeHolidayCredit, timing } from '../clock.js'
 import { isDate, isTime, sgNow, toMins } from '../time.js'
 
 const router = Router()
@@ -21,8 +21,8 @@ router.post('/clock-in', async (req, res) => {
     let locOk = false
 
     if (req.user.role !== 'admin') {
-      // 1. Must have a shift scheduled today, except on an open day
-      if (!shift && !OPEN_DAYS.includes(now.date)) return res.status(403).json({ error: 'You are not scheduled to work today.' })
+      // 1. Must have a shift scheduled today, except for their first clock-in
+      if (!shift && !(await isFirstClockIn(pool, uid, now.date))) return res.status(403).json({ error: 'You are not scheduled to work today.' })
 
       // 2. Blocked once the shift has ended. There is no earliest time.
       if (shift?.start_time && shift.end_time && now.mins >= toMins(shift.end_time)) {

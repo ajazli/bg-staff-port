@@ -38,7 +38,7 @@ before(async () => {
   const { rowCount } = await db.query(`SELECT 1 FROM information_schema.tables WHERE table_schema='public'`)
   if (rowCount) throw new Error('The test database is not empty.')
   server = spawn('node', [new URL('../server/index.js', import.meta.url).pathname], {
-    env: { ...process.env, DATABASE_URL: DB, PORT, JWT_SECRET: 'test', NODE_ENV: 'test', BACKUP_BUCKET: '', FILES_BUCKET: '', OPEN_CLOCK_IN_DAYS: '' }, stdio: ['ignore', 'ignore', 'inherit'],
+    env: { ...process.env, DATABASE_URL: DB, PORT, JWT_SECRET: 'test', NODE_ENV: 'test', BACKUP_BUCKET: '', FILES_BUCKET: '', FIRST_CLOCK_IN_FROM: '' }, stdio: ['ignore', 'ignore', 'inherit'],
   })
   for (let i = 0; i < 80; i++) {
     if (await fetch(`${URL_}/health`).then((r) => r.ok, () => false)) break
@@ -109,10 +109,10 @@ test('clock-in rules', async () => {
   assert.equal(rec.loc_ok, true)
 })
 
-test('open day: clocking in without a shift adds one, other checks still apply', async () => {
+test('first clock-in without a shift adds one, other checks still apply', async () => {
   const port = Number(PORT) + 1
   openServer = spawn('node', [new URL('../server/index.js', import.meta.url).pathname], {
-    env: { ...process.env, DATABASE_URL: DB, PORT: port, JWT_SECRET: 'test', NODE_ENV: 'test', BACKUP_BUCKET: '', FILES_BUCKET: '', OPEN_CLOCK_IN_DAYS: `2020-01-01, ${today}` }, stdio: 'ignore',
+    env: { ...process.env, DATABASE_URL: DB, PORT: port, JWT_SECRET: 'test', NODE_ENV: 'test', BACKUP_BUCKET: '', FILES_BUCKET: '', FIRST_CLOCK_IN_FROM: addDays(today, -3) }, stdio: 'ignore',
   })
   for (let i = 0; i < 80 && !(await fetch(`http://localhost:${port}/api/health`).then((r) => r.ok, () => false)); i++) await new Promise((r) => setTimeout(r, 100))
   const at = async (body) => {
@@ -123,7 +123,7 @@ test('open day: clocking in without a shift adds one, other checks still apply',
   await db.query(`DELETE FROM schedules WHERE user_id='bob' AND date=$1`, [today])
   await db.query(`UPDATE users SET expected_start='00:00' WHERE id='bob'`)
 
-  assert.equal((await call('POST', '/attendance/clock-in', { branchId: 'b1', ...HERE }, t.bob)).status, 403, 'a normal day still needs a shift')
+  assert.equal((await call('POST', '/attendance/clock-in', { branchId: 'b1', ...HERE }, t.bob)).status, 403, 'normally a shift is needed')
   assert.equal((await at({ lat: 1.35, lng: 103.9 })).status, 403)
   await db.query(`INSERT INTO leaves (user_id,type,start_date,end_date,days,status) VALUES ('bob','Annual Leave',$1,$1,1,'approved')`, [today])
   assert.match((await at(HERE)).body.error, /approved leave/)
@@ -140,6 +140,14 @@ test('open day: clocking in without a shift adds one, other checks still apply',
 
   await call('DELETE', `/attendance/bob/${today}`, { reason: 'x' }, t.admin)
   assert.equal((await shifts()).length, 0, 'removing the clock-in removes its shift')
+  const openDays = async () => (await (await fetch(`http://localhost:${port}/api/app-data`, { headers: { Authorization: `Bearer ${t.bob}` } })).json()).openDays
+  assert.deepEqual(await openDays(), [today])
+  await db.query(`INSERT INTO attendance (user_id,date,in_time) VALUES ('bob',$1,'08:00')`, [addDays(today, -4)])
+  assert.deepEqual(await openDays(), [today], 'clock-ins from before the start day do not count')
+  await db.query(`INSERT INTO attendance (user_id,date,in_time) VALUES ('bob',$1,'08:00')`, [addDays(today, -1)])
+  assert.deepEqual(await openDays(), [])
+  assert.match((await at(HERE)).body.error, /not scheduled/, 'only the first clock-in is excused')
+  await db.query(`DELETE FROM attendance WHERE user_id='bob'`)
   await shift('bob', today, 'b1', '00:00', '00:00')
   assert.match((await at(HERE)).body.error, /shift ended/, 'people with a shift follow it as usual')
   await db.query(`DELETE FROM schedules WHERE user_id='bob' AND date=$1`, [today])
