@@ -5,6 +5,7 @@ import compression from 'compression'
 import path from 'path'
 import { fileURLToPath } from 'url'
 import { initDb } from './init.js'
+import { keepWarm } from './db.js'
 import { moveToBucket, serveFile } from './files.js'
 import authRoutes       from './routes/auth.js'
 import usersRoutes      from './routes/users.js'
@@ -54,6 +55,7 @@ if (process.env.NODE_ENV === 'production') {
 initDb()
   .then(() => app.listen(PORT, () => {
     console.log(`Server listening on port ${PORT}`)
+    keepWarm()
     moveToBucket().catch((err) => console.error('Moving files failed:', err))
   }))
   .catch((err) => { console.error('Failed to start:', err); process.exit(1) })

@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import bcrypt from 'bcryptjs'
-import { pool } from '../db.js'
+import { pool, transaction } from '../db.js'
 import { authenticate, requireAdmin } from '../middleware/auth.js'
 import { forgetUser } from '../session.js'
 import { BadFile, removeFiles, storeUpload } from '../files.js'
@@ -18,28 +18,28 @@ router.post('/', requireAdmin, async (req, res) => {
     const id       = username.trim().toLowerCase().replace(/\s+/g, '')
     const initials = name.split(' ').map((p) => p[0]).join('').slice(0, 2).toUpperCase()
 
-    await pool.query('BEGIN')
-    const { rows } = await pool.query(
-      `INSERT INTO users (id, name, initials, role, must_set_pw, branch_ids, reports_to, expected_start, expected_end, work_days)
-       VALUES ($1,$2,$3,$4,true,$5,$6,$7,$8,'[1,2,3,4,5]') RETURNING *`,
-      [id, name, initials, role || 'staff', JSON.stringify(branchIds), reportsTo || null,
-       role === 'admin' ? '' : '09:00', role === 'admin' ? '' : '18:00']
-    )
-    const LEAVE_TYPES = [
-      ['Annual Leave',14],['Sick Leave',14],['Hospitalisation Leave',60],['Childcare Leave',6],
-      ['Maternity Leave',112],['Paternity Leave',14],['NS Leave',0],['Compassionate Leave',3],
-      ['Unpaid Leave',0],['PH Off-in-Lieu',0],
-    ]
-    for (const [lt, days] of LEAVE_TYPES) {
-      await pool.query(
-        'INSERT INTO leave_balances (user_id, leave_type, total, used) VALUES ($1,$2,$3,0)',
-        [id, lt, days]
+    const created = await transaction(async (client) => {
+      const { rows } = await client.query(
+        `INSERT INTO users (id, name, initials, role, must_set_pw, branch_ids, reports_to, expected_start, expected_end, work_days)
+         VALUES ($1,$2,$3,$4,true,$5,$6,$7,$8,'[1,2,3,4,5]') RETURNING *`,
+        [id, name, initials, role || 'staff', JSON.stringify(branchIds), reportsTo || null,
+         role === 'admin' ? '' : '09:00', role === 'admin' ? '' : '18:00']
       )
-    }
-    await pool.query('COMMIT')
-    res.status(201).json(rows[0])
+      const LEAVE_TYPES = [
+        ['Annual Leave',14],['Sick Leave',14],['Hospitalisation Leave',60],['Childcare Leave',6],
+        ['Maternity Leave',112],['Paternity Leave',14],['NS Leave',0],['Compassionate Leave',3],
+        ['Unpaid Leave',0],['PH Off-in-Lieu',0],
+      ]
+      for (const [lt, days] of LEAVE_TYPES) {
+        await client.query(
+          'INSERT INTO leave_balances (user_id, leave_type, total, used) VALUES ($1,$2,$3,0)',
+          [id, lt, days]
+        )
+      }
+      return rows[0]
+    })
+    res.status(201).json(created)
   } catch (err) {
-    await pool.query('ROLLBACK')
     console.error(err)
     if (err.code === '23505') return res.status(409).json({ error: 'Username already exists' })
     res.status(500).json({ error: 'Server error' })

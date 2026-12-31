@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { pool } from '../db.js'
+import { pool, transaction } from '../db.js'
 import { authenticate } from '../middleware/auth.js'
 import { BadFile, fileUrl, removeFiles, storeUpload } from '../files.js'
 
@@ -82,32 +82,34 @@ router.put('/:id/status', async (req, res) => {
       if (!subRows[0]) return res.status(403).json({ error: 'Forbidden' })
     }
 
-    await pool.query('BEGIN')
-    const prevStatus = leave.status
-    await pool.query('UPDATE leaves SET status=$1 WHERE id=$2', [status, leave.id])
+    await transaction(async (client) => {
+      // Lock the row, so approving twice at once can't deduct the balance twice.
+      const { rows: [locked] } = await client.query('SELECT status FROM leaves WHERE id=$1 FOR UPDATE', [leave.id])
+      if (!locked) return
+      const prevStatus = locked.status
+      await client.query('UPDATE leaves SET status=$1 WHERE id=$2', [status, leave.id])
 
-    // Adjust leave balance
-    const bal = await pool.query(
-      'SELECT * FROM leave_balances WHERE user_id=$1 AND leave_type=$2',
-      [leave.user_id, leave.type]
-    )
-    if (bal.rows[0]) {
-      if (prevStatus !== 'approved' && status === 'approved') {
-        await pool.query(
-          'UPDATE leave_balances SET used = used + $1 WHERE user_id=$2 AND leave_type=$3',
-          [leave.days, leave.user_id, leave.type]
-        )
-      } else if (prevStatus === 'approved' && status !== 'approved') {
-        await pool.query(
-          'UPDATE leave_balances SET used = GREATEST(0, used - $1) WHERE user_id=$2 AND leave_type=$3',
-          [leave.days, leave.user_id, leave.type]
-        )
+      // Adjust leave balance
+      const bal = await client.query(
+        'SELECT * FROM leave_balances WHERE user_id=$1 AND leave_type=$2',
+        [leave.user_id, leave.type]
+      )
+      if (bal.rows[0]) {
+        if (prevStatus !== 'approved' && status === 'approved') {
+          await client.query(
+            'UPDATE leave_balances SET used = used + $1 WHERE user_id=$2 AND leave_type=$3',
+            [leave.days, leave.user_id, leave.type]
+          )
+        } else if (prevStatus === 'approved' && status !== 'approved') {
+          await client.query(
+            'UPDATE leave_balances SET used = GREATEST(0, used - $1) WHERE user_id=$2 AND leave_type=$3',
+            [leave.days, leave.user_id, leave.type]
+          )
+        }
       }
-    }
-    await pool.query('COMMIT')
+    })
     res.json({ ok: true })
   } catch (err) {
-    await pool.query('ROLLBACK')
     console.error(err)
     res.status(500).json({ error: 'Server error' })
   }
