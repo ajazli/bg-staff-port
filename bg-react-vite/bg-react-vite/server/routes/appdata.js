@@ -1,8 +1,12 @@
 import { Router } from 'express'
 import { pool } from '../db.js'
 import { authenticate } from '../middleware/auth.js'
+import { fileUrl } from '../files.js'
 
 const router = Router()
+
+const BREAKAGES = `SELECT id, user_id, date, time, reason, attachment_name, created_at,
+  (attachment_key IS NOT NULL OR attachment_url <> '') AS has_file FROM breakages`
 
 function groupByUser(rows, transform) {
   const map = {}
@@ -26,7 +30,7 @@ function transformUser(row) {
     expectedEnd:   row.expected_end   || '',
     workDays:      row.work_days      || [1,2,3,4,5],
     memo:          row.memo           || '',
-    avatarUrl:             row.avatar_url     || null,
+    avatarUrl:             row.has_file ? fileUrl('avatar', row.id, row.photo_version) : null,
     birthday:              row.birthday instanceof Date ? row.birthday.toISOString().slice(0, 10)
                            : row.birthday ? String(row.birthday).slice(0, 10) : null,
     breakAllowanceMinutes: row.break_allowance_minutes || 0,
@@ -70,7 +74,7 @@ function transformLeave(row) {
     days:           row.days,
     reason:         row.reason,
     attachmentName: row.attachment_name,
-    attachmentUrl:  row.attachment_url,
+    attachmentUrl:  row.has_file ? fileUrl('leave', row.id) : '',
     status:         row.status,
   }
 }
@@ -118,7 +122,7 @@ function transformBreakage(row) {
     time:           row.time || '',
     reason:         row.reason,
     attachmentName: row.attachment_name || '',
-    attachmentUrl:  row.attachment_url  || '',
+    attachmentUrl:  row.has_file ? fileUrl('breakage', row.id) : '',
     createdAt:      row.created_at,
   }
 }
@@ -158,13 +162,12 @@ router.get('/', authenticate, async (req, res) => {
           < (NOW()       AT TIME ZONE 'Asia/Singapore')::date
     `)
 
-    // Photos are large, so staff only fetch their own.
+    // Photos and documents are never sent here, only links to them (see files.js).
     const usersRes = await pool.query(
       `SELECT id, name, initials, role, must_set_pw, branch_ids, reports_to, expected_start, expected_end,
               work_days, memo, birthday, break_allowance_minutes, start_date, uniform_quantity,
-              CASE WHEN $1::boolean OR id = $2 THEN avatar_url END AS avatar_url
-       FROM users ORDER BY created_at`,
-      [isAdmin, uid]
+              photo_version, (avatar_key IS NOT NULL OR avatar_url <> '') AS has_file
+       FROM users ORDER BY created_at`
     )
     const team = req.user.role === 'team_lead' ? subordinatesOf(uid, usersRes.rows) : []
     const visible = [uid, ...team]
@@ -180,12 +183,16 @@ router.get('/', authenticate, async (req, res) => {
         ? pool.query('SELECT * FROM attendance ORDER BY date DESC, created_at DESC')
         : pool.query('SELECT * FROM attendance WHERE user_id=$1 ORDER BY date DESC, created_at DESC', [uid]),
       isAdmin
-        ? pool.query('SELECT * FROM leaves ORDER BY created_at DESC')
+        ? pool.query(
+            `SELECT id, user_id, type, start_date, end_date, days, status, reason, attachment_name,
+                    (attachment_key IS NOT NULL OR attachment_url <> '') AS has_file
+             FROM leaves ORDER BY created_at DESC`
+          )
         : pool.query(
             `SELECT id, user_id, type, start_date, end_date, days, status,
                     CASE WHEN user_id = $1 THEN reason ELSE '' END AS reason,
                     CASE WHEN user_id = $1 THEN attachment_name ELSE '' END AS attachment_name,
-                    CASE WHEN user_id = $1 THEN attachment_url ELSE '' END AS attachment_url
+                    (user_id = $1 AND (attachment_key IS NOT NULL OR attachment_url <> '')) AS has_file
              FROM leaves WHERE user_id = ANY($2) ORDER BY created_at DESC`,
             [uid, visible]
           ),
@@ -198,8 +205,8 @@ router.get('/', authenticate, async (req, res) => {
       pool.query('SELECT * FROM calendar_events ORDER BY date'),
       pool.query('SELECT * FROM active_sessions'),
       isAdmin
-        ? pool.query('SELECT * FROM breakages ORDER BY date DESC, created_at DESC')
-        : pool.query('SELECT * FROM breakages WHERE user_id=$1 ORDER BY date DESC, created_at DESC', [uid]),
+        ? pool.query(`${BREAKAGES} ORDER BY date DESC, created_at DESC`)
+        : pool.query(`${BREAKAGES} WHERE user_id=$1 ORDER BY date DESC, created_at DESC`, [uid]),
       pool.query('SELECT * FROM leave_types ORDER BY sort_order, name'),
     ])
 

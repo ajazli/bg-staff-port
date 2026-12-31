@@ -384,6 +384,7 @@ function LeaveApplyTab({ userId, db, helpers, onSubmitLeave, leaveTypes }) {
   const [form, setForm]       = useState(INIT)
   const [success, setSuccess] = useState('')
   const [error, setError]     = useState('')
+  const [submitting, setSubmitting] = useState(false)
   const fileRef = useRef()
 
   const leaveType     = leaveTypes.find((t) => t.id === form.type)
@@ -406,14 +407,22 @@ function LeaveApplyTab({ userId, db, helpers, onSubmitLeave, leaveTypes }) {
     setError('')
   }
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
+    if (submitting) return
     setError('')
     if (!hasBalance) return setError('You have no remaining balance for this leave type.')
     if (!form.start || !form.end) return setError('Please select start and end dates.')
     if (form.start > form.end) return setError('End date must be after start date.')
     if (overBalance) return setError(`You only have ${selectedRem} day${selectedRem !== 1 ? 's' : ''} remaining but selected ${requestedDays}.`)
     if (needsFile && !form.attachment) return setError('Please attach the required document for this leave type.')
-    onSubmitLeave({ type: form.type, start: form.start, end: form.end, reason: form.reason, attachmentName: form.attachment?.name || '', attachmentUrl: form.attachment?.url || '' })
+    setSubmitting(true)
+    try {
+      await onSubmitLeave({ type: form.type, start: form.start, end: form.end, reason: form.reason, attachmentName: form.attachment?.name || '', attachmentUrl: form.attachment?.url || '' })
+    } catch (err) {
+      return setError(err.message || 'Your leave request was not sent. Please try again.')
+    } finally {
+      setSubmitting(false)
+    }
     setForm(INIT)
     if (fileRef.current) fileRef.current.value = ''
     setSuccess('Leave application submitted successfully.')
@@ -502,7 +511,7 @@ function LeaveApplyTab({ userId, db, helpers, onSubmitLeave, leaveTypes }) {
         {error   && <div className="error-box">{error}</div>}
         {success && <div className="success-box">{success}</div>}
         <p className="hint">* indicates a supporting document is required by Singapore law.</p>
-        <button className="primary-btn" onClick={handleSubmit} disabled={!hasBalance || overBalance}>Submit application</button>
+        <button className="primary-btn" onClick={handleSubmit} disabled={!hasBalance || overBalance || submitting}>{submitting ? 'Sending…' : 'Submit application'}</button>
       </div>
 
       <div className="panel">
@@ -734,7 +743,7 @@ function BreakageTab({ userId, db, helpers, onSubmitBreakage }) {
                 <div className="breakage-card-reason">{b.reason}</div>
                 {b.attachmentUrl && (
                   <a href={b.attachmentUrl} target="_blank" rel="noreferrer" className="breakage-card-img-link">
-                    <img src={b.attachmentUrl} alt="breakage" className="breakage-card-img" />
+                    <img src={b.attachmentUrl} loading="lazy" alt="breakage" className="breakage-card-img" />
                   </a>
                 )}
               </div>

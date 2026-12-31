@@ -11,7 +11,7 @@ router.post('/login', async (req, res) => {
     const { username, password } = req.body
     if (!username) return res.status(400).json({ error: 'Username required' })
 
-    const { rows } = await pool.query('SELECT * FROM users WHERE id = $1', [username.trim().toLowerCase()])
+    const { rows } = await pool.query('SELECT id, role, password_hash, must_set_pw, token_version FROM users WHERE id = $1', [username.trim().toLowerCase()])
     const user = rows[0]
     if (!user) return res.status(401).json({ error: 'Incorrect username or password.' })
 
@@ -35,7 +35,7 @@ router.post('/setup-password', async (req, res) => {
     }
     const hash = await bcrypt.hash(password, 10)
     const { rows } = await pool.query(
-      'UPDATE users SET password_hash = $1, must_set_pw = false WHERE id = $2 AND must_set_pw = true RETURNING *',
+      'UPDATE users SET password_hash = $1, must_set_pw = false WHERE id = $2 AND must_set_pw = true RETURNING id, role, token_version',
       [hash, userId]
     )
     if (!rows[0]) return res.status(403).json({ error: 'This account already has a password. Ask your manager to reset it.' })
@@ -53,7 +53,7 @@ router.post('/change-password', authenticate, async (req, res) => {
     if (!currentPassword || !newPassword || newPassword.length < 6) {
       return res.status(400).json({ error: 'New password must be at least 6 characters.' })
     }
-    const { rows } = await pool.query('SELECT * FROM users WHERE id = $1', [req.user.userId])
+    const { rows } = await pool.query('SELECT id, role, password_hash, must_set_pw, token_version FROM users WHERE id = $1', [req.user.userId])
     const user = rows[0]
     if (!user) return res.status(404).json({ error: 'User not found' })
 

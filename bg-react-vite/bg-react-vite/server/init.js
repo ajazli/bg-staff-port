@@ -173,6 +173,10 @@ async function migrateTables(client) {
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS start_date DATE`,
     `ALTER TABLE schedules ADD COLUMN IF NOT EXISTS break_allowed BOOLEAN DEFAULT TRUE`,
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS uniform_quantity INTEGER DEFAULT 0`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_key TEXT`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS photo_version INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE leaves ADD COLUMN IF NOT EXISTS attachment_key TEXT`,
+    `ALTER TABLE breakages ADD COLUMN IF NOT EXISTS attachment_key TEXT`,
     // Existing accounts start at 0 so current sign-ins survive. New accounts start at a random
     // number, so an old token can't work on a removed username that is later reused.
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0`,

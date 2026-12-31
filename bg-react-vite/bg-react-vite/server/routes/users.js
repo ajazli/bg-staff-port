@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs'
 import { pool } from '../db.js'
 import { authenticate, requireAdmin } from '../middleware/auth.js'
 import { forgetUser } from '../session.js'
+import { BadFile, removeFiles, storeUpload } from '../files.js'
 
 const router = Router()
 
@@ -72,20 +73,34 @@ router.put('/:id', async (req, res) => {
     if (expectedEnd   !== undefined) add('expected_end', expectedEnd)
     if (workDays      !== undefined) add('work_days', JSON.stringify(workDays))
     if (memo          !== undefined) add('memo', memo)
-    if (avatarUrl             !== undefined) add('avatar_url', avatarUrl || null)
+    // The app sends the current photo's link back when the photo hasn't changed.
+    const newPhoto = avatarUrl !== undefined && !String(avatarUrl).startsWith('/api/files/')
+    let oldKey = null
+    if (newPhoto) {
+      const { rows: [before] } = await pool.query('SELECT avatar_key FROM users WHERE id = $1', [id])
+      if (!before) return res.status(404).json({ error: 'User not found' })
+      oldKey = before.avatar_key
+      const photo = await storeUpload('avatar', avatarUrl)
+      add('avatar_url', photo.inline)
+      add('avatar_key', photo.key)
+      sets.push('photo_version = photo_version + 1')
+    }
     if (birthday              !== undefined) add('birthday', birthday || null)
     if (breakAllowanceMinutes !== undefined) add('break_allowance_minutes', Number(breakAllowanceMinutes) || 0)
     if (startDate             !== undefined) add('start_date', startDate || null)
     if (uniformQuantity       !== undefined) add('uniform_quantity', Math.max(0, Number(uniformQuantity) || 0))
 
+    if (!sets.length && avatarUrl !== undefined) return res.json({ id })
     if (!sets.length) return res.status(400).json({ error: 'Nothing to update' })
     vals.push(id)
     const { rows } = await pool.query(`UPDATE users SET ${sets.join(', ')} WHERE id = $${n} RETURNING id`, vals)
     forgetUser(id)
     if (!rows[0]) return res.status(404).json({ error: 'User not found' })
+    removeFiles([oldKey])
 
     res.json(rows[0])
   } catch (err) {
+    if (err instanceof BadFile) return res.status(400).json({ error: err.message })
     console.error(err)
     res.status(500).json({ error: 'Server error' })
   }
@@ -94,8 +109,14 @@ router.put('/:id', async (req, res) => {
 // Delete user (admin only)
 router.delete('/:id', requireAdmin, async (req, res) => {
   try {
+    const { rows: files } = await pool.query(
+      `SELECT avatar_key AS key FROM users WHERE id = $1
+       UNION ALL SELECT attachment_key FROM leaves WHERE user_id = $1
+       UNION ALL SELECT attachment_key FROM breakages WHERE user_id = $1`, [req.params.id]
+    )
     await pool.query('DELETE FROM users WHERE id = $1', [req.params.id])
     forgetUser(req.params.id)
+    removeFiles(files.map((f) => f.key))
     res.json({ ok: true })
   } catch (err) {
     console.error(err)

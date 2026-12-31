@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { pool } from '../db.js'
 import { authenticate } from '../middleware/auth.js'
+import { BadFile, fileUrl, removeFiles, storeUpload } from '../files.js'
 
 const router = Router()
 router.use(authenticate)
@@ -31,13 +32,15 @@ router.post('/', async (req, res) => {
       }
     }
 
+    const file = await storeUpload('leave', attachmentUrl)
     const { rows } = await pool.query(
-      `INSERT INTO leaves (user_id, type, start_date, end_date, days, reason, attachment_name, attachment_url, status)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pending') RETURNING *`,
-      [uid, type, start, end, days, reason || '—', attachmentName, attachmentUrl]
+      `INSERT INTO leaves (user_id, type, start_date, end_date, days, reason, attachment_name, attachment_url, attachment_key, status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending') RETURNING id`,
+      [uid, type, start, end, days, reason || '—', attachmentName, file.inline || '', file.key]
     )
-    res.status(201).json(rows[0])
+    res.status(201).json({ id: rows[0].id, attachmentUrl: attachmentUrl ? fileUrl('leave', rows[0].id) : '' })
   } catch (err) {
+    if (err instanceof BadFile) return res.status(400).json({ error: err.message })
     console.error(err)
     res.status(500).json({ error: 'Server error' })
   }
@@ -47,10 +50,11 @@ router.delete('/:id', async (req, res) => {
   try {
     const uid = req.user.userId
     const { rows } = await pool.query(
-      'DELETE FROM leaves WHERE id=$1 AND user_id=$2 AND status=\'pending\' RETURNING id',
+      'DELETE FROM leaves WHERE id=$1 AND user_id=$2 AND status=\'pending\' RETURNING id, attachment_key',
       [req.params.id, uid]
     )
     if (!rows[0]) return res.status(404).json({ error: 'Leave not found or not pending' })
+    removeFiles([rows[0].attachment_key])
     res.json({ ok: true })
   } catch (err) {
     console.error(err)
@@ -65,7 +69,7 @@ router.put('/:id/status', async (req, res) => {
       return res.status(400).json({ error: 'Invalid status' })
     }
 
-    const { rows: leaveRows } = await pool.query('SELECT * FROM leaves WHERE id = $1', [req.params.id])
+    const { rows: leaveRows } = await pool.query('SELECT id, user_id, type, days, status FROM leaves WHERE id = $1', [req.params.id])
     const leave = leaveRows[0]
     if (!leave) return res.status(404).json({ error: 'Leave not found' })
 

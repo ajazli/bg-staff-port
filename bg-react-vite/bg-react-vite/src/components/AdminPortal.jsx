@@ -266,7 +266,7 @@ function BreakagesPanel({ db, helpers }) {
                     {b.attachmentUrl
                       ? (
                         <button className="ghost-btn breakage-thumb-btn" onClick={() => setPreview(b.attachmentUrl)}>
-                          <img src={b.attachmentUrl} alt="breakage" className="breakage-thumb-sm" />
+                          <img src={b.attachmentUrl} loading="lazy" alt="breakage" className="breakage-thumb-sm" />
                         </button>
                       )
                       : '—'}
@@ -293,7 +293,7 @@ function BreakagesPanel({ db, helpers }) {
               <div className="breakage-card-reason">{b.reason}</div>
               {b.attachmentUrl && (
                 <button className="ghost-btn breakage-thumb-btn" onClick={() => setPreview(b.attachmentUrl)} style={{ marginTop: 8 }}>
-                  <img src={b.attachmentUrl} alt="breakage" className="breakage-thumb-sm" />
+                  <img src={b.attachmentUrl} loading="lazy" alt="breakage" className="breakage-thumb-sm" />
                 </button>
               )}
             </div>

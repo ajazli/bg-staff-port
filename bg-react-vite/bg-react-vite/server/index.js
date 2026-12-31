@@ -1,9 +1,11 @@
 import 'dotenv/config'
 import express from 'express'
 import cors from 'cors'
+import compression from 'compression'
 import path from 'path'
 import { fileURLToPath } from 'url'
 import { initDb } from './init.js'
+import { moveToBucket, serveFile } from './files.js'
 import authRoutes       from './routes/auth.js'
 import usersRoutes      from './routes/users.js'
 import branchesRoutes   from './routes/branches.js'
@@ -21,6 +23,7 @@ const app  = express()
 const PORT = process.env.PORT || 3001
 
 app.use(cors())
+app.use(compression())
 app.use(express.json({ limit: '10mb' }))  // large enough for base64 attachments
 
 // ─── API routes ──────────────────────────────────────────────────────────────
@@ -36,15 +39,21 @@ app.use('/api/calendar',    calendarRoutes)
 app.use('/api/app-data',    appDataRoutes)
 app.use('/api/breakages',   breakagesRoutes)
 app.use('/api/leave-types', leaveTypesRoutes)
+app.get('/api/files/:kind/:id', serveFile)
 
 // ─── Serve built React app in production ────────────────────────────────────
 if (process.env.NODE_ENV === 'production') {
   const distDir = path.join(__dirname, '../dist')
+  // Built files have a new name whenever they change, so phones can keep them.
+  app.use('/assets', express.static(path.join(distDir, 'assets'), { immutable: true, maxAge: '1y', fallthrough: false }))
   app.use(express.static(distDir))
   app.get('*', (_, res) => res.sendFile(path.join(distDir, 'index.html')))
 }
 
 // ─── Start ───────────────────────────────────────────────────────────────────
 initDb()
-  .then(() => app.listen(PORT, () => console.log(`Server listening on port ${PORT}`)))
+  .then(() => app.listen(PORT, () => {
+    console.log(`Server listening on port ${PORT}`)
+    moveToBucket().catch((err) => console.error('Moving files failed:', err))
+  }))
   .catch((err) => { console.error('Failed to start:', err); process.exit(1) })

@@ -241,7 +241,7 @@ export function usePortalState() {
     const newLeave = {
       id: row.id, type, start, end,
       days: Math.round((new Date(end) - new Date(start)) / 86400000) + 1,
-      reason: reason || '—', attachmentName, attachmentUrl, status: 'pending',
+      reason: reason || '—', attachmentName, attachmentUrl: row.attachmentUrl || '', status: 'pending',
     }
     setDb((prev) => ({
       ...prev,
@@ -375,7 +375,7 @@ export function usePortalState() {
     const row = await api.submitBreakage({ date, time, reason, attachmentName, attachmentUrl })
     const entry = {
       id: row.id, userId: currentUserId, date, time, reason,
-      attachmentName, attachmentUrl, createdAt: row.created_at,
+      attachmentName, attachmentUrl: row.attachmentUrl || '', createdAt: row.created_at,
     }
     setDb((prev) => ({
       ...prev,
