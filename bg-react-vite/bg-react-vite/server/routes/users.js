@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import bcrypt from 'bcryptjs'
+import crypto from 'crypto'
 import { pool, transaction } from '../db.js'
 import { authenticate, requireAdmin } from '../middleware/auth.js'
 import { forgetUser } from '../session.js'
@@ -10,6 +11,12 @@ const router = Router()
 const SELF_EDITABLE = ['avatarUrl', 'birthday', 'uniformQuantity']
 router.use(authenticate)
 
+// A PIN the admin hands over in person. Only its hash is stored, and it works once.
+async function newPin() {
+  const pin = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0')
+  return { pin, hash: await bcrypt.hash(pin, 10) }
+}
+
 // Create user (admin only)
 router.post('/', requireAdmin, async (req, res) => {
   try {
@@ -18,12 +25,13 @@ router.post('/', requireAdmin, async (req, res) => {
     const id       = username.trim().toLowerCase().replace(/\s+/g, '')
     const initials = name.split(' ').map((p) => p[0]).join('').slice(0, 2).toUpperCase()
 
-    const created = await transaction(async (client) => {
-      const { rows } = await client.query(
-        `INSERT INTO users (id, name, initials, role, must_set_pw, branch_ids, reports_to, expected_start, expected_end, work_days)
-         VALUES ($1,$2,$3,$4,true,$5,$6,$7,$8,'[1,2,3,4,5]') RETURNING *`,
+    const { pin, hash } = await newPin()
+    await transaction(async (client) => {
+      await client.query(
+        `INSERT INTO users (id, name, initials, role, must_set_pw, branch_ids, reports_to, expected_start, expected_end, work_days, setup_pin_hash)
+         VALUES ($1,$2,$3,$4,true,$5,$6,$7,$8,'[1,2,3,4,5]',$9)`,
         [id, name, initials, role || 'staff', JSON.stringify(branchIds), reportsTo || null,
-         role === 'admin' ? '' : '09:00', role === 'admin' ? '' : '18:00']
+         role === 'admin' ? '' : '09:00', role === 'admin' ? '' : '18:00', hash]
       )
       const LEAVE_TYPES = [
         ['Annual Leave',14],['Sick Leave',14],['Hospitalisation Leave',60],['Childcare Leave',6],
@@ -36,9 +44,8 @@ router.post('/', requireAdmin, async (req, res) => {
           [id, lt, days]
         )
       }
-      return rows[0]
     })
-    res.status(201).json(created)
+    res.status(201).json({ id, pin })
   } catch (err) {
     console.error(err)
     if (err.code === '23505') return res.status(409).json({ error: 'Username already exists' })
@@ -133,12 +140,30 @@ router.post('/:id/reset-password', requireAdmin, async (req, res) => {
     }
     const hash = await bcrypt.hash(newPassword, 10)
     const { rows } = await pool.query(
-      'UPDATE users SET password_hash = $1, must_set_pw = false, token_version = token_version + 1 WHERE id = $2 RETURNING id',
+      'UPDATE users SET password_hash = $1, must_set_pw = false, setup_pin_hash = NULL, token_version = token_version + 1 WHERE id = $2 RETURNING id',
       [hash, req.params.id]
     )
     forgetUser(req.params.id)
     if (!rows[0]) return res.status(404).json({ error: 'User not found' })
     res.json({ ok: true })
+  } catch (err) {
+    console.error(err)
+    res.status(500).json({ error: 'Server error' })
+  }
+})
+
+// Give someone a one-time PIN to choose a new password. Signs them out everywhere.
+router.post('/:id/setup-pin', requireAdmin, async (req, res) => {
+  try {
+    if (req.params.id === req.user.userId) return res.status(400).json({ error: 'Use Change password for your own account.' })
+    const { pin, hash } = await newPin()
+    const { rowCount } = await pool.query(
+      'UPDATE users SET setup_pin_hash=$1, password_hash=NULL, must_set_pw=true, token_version=token_version+1 WHERE id=$2',
+      [hash, req.params.id]
+    )
+    forgetUser(req.params.id)
+    if (!rowCount) return res.status(404).json({ error: 'User not found' })
+    res.json({ pin })
   } catch (err) {
     console.error(err)
     res.status(500).json({ error: 'Server error' })

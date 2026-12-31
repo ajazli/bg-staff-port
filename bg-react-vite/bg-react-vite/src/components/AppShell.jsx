@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import Badge from './Badge'
+import Icon from './Icon'
 import Modal from './Modal'
 
-export default function AppShell({ user, tabs, activeTab, onTabChange, onLogout, onChangePassword, children }) {
+export default function AppShell({ user, tabs, activeTab, onTabChange, onLogout, onChangePassword, layout, children }) {
   const [pwModal, setPwModal] = useState(false)
   const [form, setForm]       = useState({ current: '', next: '', confirm: '' })
   const [error, setError]     = useState('')
@@ -32,7 +33,7 @@ export default function AppShell({ user, tabs, activeTab, onTabChange, onLogout,
   }
 
   return (
-    <div>
+    <div className={`shell shell-${layout}`}>
       <header className="topbar">
         <div className="brand-row">
           <img src="/bg-logo.png" alt="BG" className="brand-mini" />
@@ -52,17 +53,21 @@ export default function AppShell({ user, tabs, activeTab, onTabChange, onLogout,
           </button>
           {user.role === 'admin'     && <Badge tone="info">Admin</Badge>}
           {user.role === 'team_lead' && <Badge tone="info">Team Lead</Badge>}
-          <button className="ghost-btn" onClick={onLogout}>Sign out</button>
+          {onLogout && <button className="ghost-btn" onClick={onLogout}>Sign out</button>}
         </div>
       </header>
       <nav className="main-nav">
         {(tabs || []).map((tab) => (
           <button
+            type="button"
+            aria-current={activeTab === tab.id ? 'page' : undefined}
             key={tab.id}
             className={`nav-btn${activeTab === tab.id ? ' active' : ''}`}
             onClick={() => onTabChange(tab.id)}
           >
-            {tab.label}
+            <Icon name={tab.icon} />
+            <span>{tab.label}</span>
+            {tab.count > 0 && <b className="nav-count">{tab.count}</b>}
           </button>
         ))}
       </nav>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LEAVE_TYPES, WORKDAY_OPTIONS } from '../data/mockData'
 import { todayStr } from '../utils'
-import { api, clearToken, getToken, setToken, writeCount } from '../api'
+import { api, clearToken, getToken, setToken, writeCount, writePending } from '../api'
 
 const NO_SESSION = { active: false, startedAt: null, branchId: '', branchName: '', locOk: false, onBreak: false, breakStartedAt: null, totalBreakMinutes: 0, roleOfDay: '' }
 
@@ -10,6 +10,16 @@ const toClockSession = (session) => (session
   : NO_SESSION)
 
 const STALE_MS = 5 * 60 * 1000
+
+// Moves a page that was left open onto the newest version, but never while someone is typing.
+function reloadIfOutdated(version) {
+  const running = document.querySelector('script[type="module"][src*="/assets/index-"]')?.src
+  if (!version || !running || running.endsWith(version)) return
+  if (document.querySelector('.modal-box, .unsaved') || document.activeElement?.matches('input, textarea, select')) return
+  if (sessionStorage.getItem('bg-reloaded') === version) return
+  sessionStorage.setItem('bg-reloaded', version)
+  window.location.reload()
+}
 
 export function usePortalState() {
   const [db,             setDb]             = useState(null)
@@ -56,13 +66,14 @@ export function usePortalState() {
 
   // Staff can leave the app open for days, so reload when they come back to it
   // and when the date changes. Otherwise yesterday's shift and clock-in would still show.
-  const autoRefresh = !!currentUser && currentUser.role !== 'admin'
+  const autoRefresh = !!currentUser
+  const isAdmin = currentUser?.role === 'admin'
   useEffect(() => {
     if (!autoRefresh) return
     let busy = false
     let stopped = false
     const refresh = async (maxAge) => {
-      if (busy || document.visibilityState !== 'visible') return
+      if (busy || writePending() || document.visibilityState !== 'visible') return
       const { at, day } = lastLoad.current
       if (day === todayStr() && Date.now() - at < maxAge) return
       busy = true
@@ -74,13 +85,14 @@ export function usePortalState() {
         lastLoad.current = { at: Date.now(), day: todayStr() }
         setDb(data)
         setClockSession(toClockSession(data.activeSessions?.[currentUserId]))
+        reloadIfOutdated(data.appVersion)
       } catch { /* offline: keep what is on screen and try again later */ } finally { busy = false }
     }
     const onVisible = () => refresh(STALE_MS)
-    const id = setInterval(() => refresh(Infinity), 60_000)
+    const id = setInterval(() => refresh(isAdmin ? STALE_MS : Infinity), 60_000)
     document.addEventListener('visibilitychange', onVisible)
     return () => { stopped = true; clearInterval(id); document.removeEventListener('visibilitychange', onVisible) }
-  }, [autoRefresh, currentUserId])
+  }, [autoRefresh, isAdmin, currentUserId])
 
   // ─── helpers (memoised, same interface as before) ──────────────────────────
   const helpers = useMemo(() => {
@@ -102,11 +114,10 @@ export function usePortalState() {
       getTimingBadges: (record) => {
         const badges = []
         if (record.expectedStart) badges.push(record.isLate ? `Late (${record.lateMinutes}m)` : 'On time')
-        if (record.expectedEnd) {
-          if (record.leftEarly)    badges.push(`Left early (${record.earlyLeaveMinutes}m)`)
-          else if (record.didOvertime) badges.push(`Overtime (${record.overtimeMinutes}m)`)
-          else                         badges.push('On end time')
-        }
+        // Only older records, from when staff clocked out, have these.
+        if (record.leftEarly)   badges.push(`Left early (${record.earlyLeaveMinutes}m)`)
+        if (record.didOvertime) badges.push(`Overtime (${record.overtimeMinutes}m)`)
+        if (record.corrected)   badges.push('Corrected')
         return badges
       },
       getUserWorkDays: (uid) => {
@@ -154,15 +165,18 @@ export function usePortalState() {
     }
   }
 
-  const setupPassword = async (userId, password) => {
-    try {
-      const result = await api.setupPassword(userId, password)
-      setToken(result.token)
-      await loadData()
-      setCurrentUserId(userId)
-    } catch (err) {
-      console.error('Setup password failed:', err)
-    }
+  const setupPassword = async (userId, password, pin) => {
+    const result = await api.setupPassword(userId, password, pin)
+    setToken(result.token)
+    const data = await loadData()
+    setCurrentUserId(userId)
+    setClockSession(toClockSession(data?.activeSessions?.[userId]))
+  }
+
+  const newSetupPin = async (uid) => {
+    const { pin } = await api.newSetupPin(uid)
+    await loadData()
+    return pin
   }
 
   const changePassword = async (currentPassword, newPassword) => {
@@ -183,16 +197,28 @@ export function usePortalState() {
   }
 
   // ─── clock ─────────────────────────────────────────────────────────────────
-  const clockIn = async (branchId, { locOk = false } = {}) => {
-    const result = await api.clockIn(branchId, locOk)
-    const branch = db?.branches.find((b) => b.id === branchId)
-    const session = { active: true, startedAt: new Date().toISOString(), branchId, branchName: result.branchName || branch?.name || '', locOk, onBreak: false, breakStartedAt: null, totalBreakMinutes: 0, roleOfDay: '' }
-    setClockSession(session)
-    setDb((prev) => ({
-      ...prev,
-      activeSessions: { ...prev.activeSessions, [currentUserId]: { startedAt: session.startedAt, branchId, branchName: session.branchName, locOk, onBreak: false, breakStartedAt: null, totalBreakMinutes: 0, roleOfDay: '' } },
-    }))
+  const clockIn = async (branchId, place) => {
+    const result = await api.clockIn(branchId, place)
+    if (!result) return null
+    setClockSession({ ...NO_SESSION, active: true, startedAt: result.startedAt, branchId: result.branchId, branchName: result.branchName, locOk: result.locOk })
+    // Clocked in whatever happens next, so a failed refresh isn't an error.
+    loadData().then((data) => data && setClockSession(toClockSession(data.activeSessions?.[currentUserId]))).catch(() => {})
+    return result
   }
+
+  // Changes that affect several people or balances: save, then reload everything.
+  const thenReload = (save) => async (...args) => {
+    const result = await save(...args)
+    await loadData()
+    return result
+  }
+  const saveUsualWeek  = thenReload(api.saveUsualWeek)
+  const correctClockIn = thenReload(api.correctClockIn)
+  const removeClockIn  = thenReload(api.removeClockIn)
+  const addHolidayDay  = thenReload(api.addHolidayDay)
+  const askSwap        = thenReload(api.askSwap)
+  const answerSwap     = thenReload(api.answerSwap)
+  const swapsSeen      = thenReload(api.swapsSeen)
 
   const breakStart = async () => {
     const result = await api.breakStart()
@@ -265,8 +291,9 @@ export function usePortalState() {
 
   // ─── staff CRUD ────────────────────────────────────────────────────────────
   const addUser = async ({ name, username, role, branchIds, reportsTo }) => {
-    await api.createUser({ name, username, role, branchIds, reportsTo })
+    const created = await api.createUser({ name, username, role, branchIds, reportsTo })
     await loadData()
+    return created
   }
 
   const saveStaff = async (uid, payload) => {
@@ -449,6 +476,8 @@ export function usePortalState() {
     breakStart,
     breakEnd,
     setRoleOfDay,
+    newSetupPin,
+    saveUsualWeek, correctClockIn, removeClockIn, addHolidayDay, askSwap, answerSwap, swapsSeen,
     // leave
     submitLeave,
     revokeLeave,

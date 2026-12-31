@@ -6,10 +6,18 @@ export const clearToken = ()  => localStorage.removeItem(TOKEN_KEY)
 
 // Counts changes sent to the server, so a background refresh can tell its data is already out of date.
 let writes = 0
+let pending = 0
 export const writeCount = () => writes
+export const writePending = () => pending > 0
 
 async function req(method, path, body) {
-  if (method !== 'GET') writes++
+  if (method === 'GET') return send(method, path, body)
+  writes++
+  pending++
+  try { return await send(method, path, body) } finally { pending-- }
+}
+
+async function send(method, path, body) {
   const token = getToken()
   const res = await fetch(`/api${path}`, {
     method,
@@ -39,7 +47,7 @@ async function req(method, path, body) {
 export const api = {
   // Auth
   login:          (username, password)              => req('POST', '/auth/login',            { username, password }),
-  setupPassword:  (userId, password)               => req('POST', '/auth/setup-password',   { userId, password }),
+  setupPassword:  (userId, password, pin)          => req('POST', '/auth/setup-password',   { userId, password, pin }),
   changePassword: (currentPassword, newPassword)   => req('POST', '/auth/change-password',  { currentPassword, newPassword }),
   me:             ()                               => req('GET',  '/auth/me'),
 
@@ -52,6 +60,7 @@ export const api = {
   updateUser:    (id, data)                    => req('PUT',    `/users/${id}`,            data),
   deleteUser:    (id)                          => req('DELETE', `/users/${id}`),
   resetPassword: (id, newPassword)             => req('POST',   `/users/${id}/reset-password`, { newPassword }),
+  newSetupPin:   (id)                          => req('POST',   `/users/${id}/setup-pin`),
   setBalance:    (uid, leaveType, field, value) => req('PUT',   `/users/${uid}/balance`,   { leaveType, field, value }),
 
   // Branches
@@ -60,9 +69,12 @@ export const api = {
   deleteBranch: (id)  => req('DELETE', `/branches/${id}`),
 
   // Attendance
-  clockIn:      (branchId, locOk) => req('POST', '/attendance/clock-in',    { branchId, locOk }),
+  clockIn:      (branchId, place) => req('POST', '/attendance/clock-in',    { branchId, ...place }),
   breakStart:   ()                => req('POST', '/attendance/break-start'),
   breakEnd:     ()                => req('POST', '/attendance/break-end'),
+  correctClockIn: (uid, date, data)   => req('PUT',    `/attendance/${uid}/${date}`, data),
+  removeClockIn:  (uid, date, reason) => req('DELETE', `/attendance/${uid}/${date}`, { reason }),
+  addHolidayDay:  (uid, date)         => req('POST',   `/attendance/${uid}/${date}/holiday`),
   setRoleOfDay: (role)            => req('POST', '/attendance/role-of-day', { role }),
 
   // Leaves
@@ -78,6 +90,13 @@ export const api = {
   // Schedules
   assignShift: (data) => req('POST',   '/schedules',       data),
   deleteShift: (id)   => req('DELETE', `/schedules/${id}`),
+  saveUsualWeek: (uid, days, replace) => req('PUT', `/roster/usual/${uid}`, { days, replace }),
+
+  // Shift swaps
+  swapOptions: (shiftId)              => req('GET',  `/swaps/options/${shiftId}`),
+  askSwap:     (shiftId, withShiftId) => req('POST', '/swaps', { shiftId, withShiftId }),
+  answerSwap:  (id, answer)           => req('POST', `/swaps/${id}/${answer}`),
+  swapsSeen:   ()                     => req('POST', '/swaps/seen'),
 
   // Calendar events
   createEvent: (data) => req('POST',   '/calendar',       data),

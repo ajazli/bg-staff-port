@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { pool, transaction } from '../db.js'
-import { authenticate } from '../middleware/auth.js'
+import { authenticate, requireAdmin } from '../middleware/auth.js'
 import { BadFile, fileUrl, removeFiles, storeUpload } from '../files.js'
 
 const router = Router()
@@ -62,7 +62,8 @@ router.delete('/:id', async (req, res) => {
   }
 })
 
-router.put('/:id/status', async (req, res) => {
+// Only the manager decides leave.
+router.put('/:id/status', requireAdmin, async (req, res) => {
   try {
     const { status } = req.body
     if (!['approved', 'rejected', 'pending'].includes(status)) {
@@ -72,15 +73,6 @@ router.put('/:id/status', async (req, res) => {
     const { rows: leaveRows } = await pool.query('SELECT id, user_id, type, days, status FROM leaves WHERE id = $1', [req.params.id])
     const leave = leaveRows[0]
     if (!leave) return res.status(404).json({ error: 'Leave not found' })
-
-    // Permission check: admin can act on any, team lead only on subordinates
-    if (req.user.role !== 'admin') {
-      const { rows: subRows } = await pool.query(
-        'SELECT id FROM users WHERE reports_to = $1 AND id = $2',
-        [req.user.userId, leave.user_id]
-      )
-      if (!subRows[0]) return res.status(403).json({ error: 'Forbidden' })
-    }
 
     await transaction(async (client) => {
       // Lock the row, so approving twice at once can't deduct the balance twice.

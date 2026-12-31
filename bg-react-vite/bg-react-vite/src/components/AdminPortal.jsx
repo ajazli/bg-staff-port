@@ -1,73 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { compressImage, localDateToStr, todayStr } from '../utils'
+import { compressImage, localDateToStr, timeStrToMinutes, todayStr } from '../utils'
+import { sgTime } from '../attendance'
 import AppShell from './AppShell'
 import Badge from './Badge'
 import CalendarView from './CalendarView'
 import Modal from './Modal'
-
-// ─── Leave Requests ──────────────────────────────────────────────────────────
-function LeavesPanel({ db, helpers, actLeave, currentUserId }) {
-  const [filter, setFilter] = useState('pending')
-  const allLeaves = useMemo(() =>
-    Object.entries(db.leaves).flatMap(([uid, records]) =>
-      records.map((rec) => ({ ...rec, uid }))
-    ), [db.leaves])
-
-  const visible = filter === 'all' ? allLeaves : allLeaves.filter((r) => r.status === filter)
-
-  return (
-    <div>
-      <div className="filter-row">
-        {['pending','approved','rejected','all'].map((f) => (
-          <button key={f} className={`subnav-btn${filter === f ? ' active' : ''}`} onClick={() => setFilter(f)}>
-            {f.charAt(0).toUpperCase() + f.slice(1)}
-          </button>
-        ))}
-      </div>
-      <div className="table-card">
-        <table>
-          <thead><tr><th>Staff</th><th>Type</th><th>Start</th><th>End</th><th>Days</th><th>Reason</th><th>Doc</th><th>Status</th><th>Action</th></tr></thead>
-          <tbody>
-            {visible.length === 0
-              ? <tr><td colSpan="9" className="empty-cell">No records</td></tr>
-              : visible.map((rec) => {
-                  const lt = helpers.getLeaveType(rec.type)
-                  return (
-                    <tr key={`${rec.uid}-${rec.idx}`}>
-                      <td>{db.users[rec.uid]?.name}</td>
-                      <td><span style={{ color: lt?.color }}>{rec.type}</span></td>
-                      <td>{helpers.fmtDate(rec.start)}</td>
-                      <td>{helpers.fmtDate(rec.end)}</td>
-                      <td>{rec.days}</td>
-                      <td className="td-reason">{rec.reason}</td>
-                      <td>
-                        {rec.attachmentUrl
-                          ? <a href={rec.attachmentUrl} download={rec.attachmentName} className="link-btn">{rec.attachmentName}</a>
-                          : '—'}
-                      </td>
-                      <td><Badge tone={rec.status === 'approved' ? 'success' : rec.status === 'rejected' ? 'danger' : 'info'}>{helpers.cap(rec.status)}</Badge></td>
-                      <td>
-                        {rec.status === 'pending'
-                          ? <div className="stack-inline">
-                              <button className="ghost-btn" onClick={() => actLeave(rec.uid, rec.id, 'approved')}>Approve</button>
-                              <button className="ghost-btn danger-text" onClick={() => actLeave(rec.uid, rec.id, 'rejected')}>Reject</button>
-                            </div>
-                          : '—'}
-                      </td>
-                    </tr>
-                  )
-                })}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  )
-}
+import Corrections, { PinModal } from './admin/Corrections'
+import MonthlyReport from './admin/Reports'
+import Requests from './admin/Requests'
+import { UsualWeek, WeekGrid } from './admin/Roster'
+import Today from './admin/Today'
 
 // ─── Live Attendance ─────────────────────────────────────────────────────────
-function AttendancePanel({ db, helpers }) {
+function AttendancePanel({ db, helpers, live = false }) {
   const today = todayStr()
-  const [tab, setTab] = useState('live')
+  const [tab, setTab] = useState(live ? 'live' : 'all')
   const [histFilter, setHistFilter] = useState('')
   const [monthFilter, setMonthFilter] = useState('')
 
@@ -79,10 +26,7 @@ function AttendancePanel({ db, helpers }) {
       let lateMin = 0
       if (expStart && session.startedAt) {
         const clockedAt = new Date(session.startedAt)
-        const [h, m]    = expStart.split(':').map(Number)
-        const expected  = new Date(clockedAt)
-        expected.setHours(h, m, 0, 0)
-        lateMin = Math.max(0, Math.round((clockedAt - expected) / 60000))
+        lateMin = Math.max(0, timeStrToMinutes(sgTime(clockedAt)) - timeStrToMinutes(expStart))
       }
       return { uid, user, session, expStart, lateMin, branch: helpers.getBranch(session.branchId) }
     })
@@ -111,11 +55,11 @@ function AttendancePanel({ db, helpers }) {
     const rows = reportAttendance.map(r=>[
       db.users[r.uid]?.name||r.uid, r.date, r.expectedStart||'', r.expectedEnd||'',
       r.in||'',
-      r.branchName||'', r.locOk?'On-site':'Flagged',
+      r.branchName||'', r.corrected?'Corrected':r.locOk?'On-site':'Flagged',
       r.lateMinutes||0, r.earlyLeaveMinutes||0, r.overtimeMinutes||0,
       r.breakMinutes||0, r.roleOfDay||''
     ])
-    const csv = [headers,...rows].map(row=>row.map(v=>`"${v}"`).join(',')).join('\n')
+    const csv = [headers,...rows].map(row=>row.map(v=>`"${String(v).replaceAll('"','""')}"`).join(',')).join('\n')
     const blob = new Blob([csv],{type:'text/csv'})
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
@@ -125,11 +69,10 @@ function AttendancePanel({ db, helpers }) {
 
   return (
     <div>
-      <div className="filter-row">
-        <button className={`subnav-btn${tab === 'live' ? ' active' : ''}`} onClick={() => setTab('live')}>Live ({activeSessions.length})</button>
-        <button className={`subnav-btn${tab === 'today' ? ' active' : ''}`} onClick={() => setTab('today')}>Today's records</button>
-        <button className={`subnav-btn${tab === 'all' ? ' active' : ''}`} onClick={() => setTab('all')}>All history</button>
-      </div>
+      {!live && <div className="brush-row">
+        <button className={`pill${tab === 'all' ? ' active' : ''}`} onClick={() => setTab('all')}>All history</button>
+        <button className={`pill${tab === 'today' ? ' active' : ''}`} onClick={() => setTab('today')}>Today's records</button>
+      </div>}
 
       {tab === 'live' && (
         <div className="table-card">
@@ -203,7 +146,7 @@ function AttendancePanel({ db, helpers }) {
                     <td style={{whiteSpace:'nowrap'}}>{helpers.fmtDate(rec.date)}</td>
                     <td>{rec.in}</td>
                     <td>{rec.branchName}</td>
-                    <td><Badge tone={rec.locOk ? 'success' : 'danger'}>{rec.locOk ? 'On-site' : 'Flagged'}</Badge></td>
+                    <td><Badge tone={rec.corrected ? 'info' : rec.locOk ? 'success' : 'danger'}>{rec.corrected ? 'Corrected' : rec.locOk ? 'On-site' : 'Flagged'}</Badge></td>
                     <td style={{whiteSpace:'nowrap'}}><div className="stack-inline">{helpers.getTimingBadges(rec).map((t) => <Badge key={t} tone={t.includes('Late') || t.includes('early') ? 'warn' : 'info'}>{t}</Badge>)}</div></td>
                     <td>{rec.roleOfDay || '—'}</td>
                   </tr>
@@ -316,7 +259,8 @@ function BreakagesPanel({ db, helpers }) {
 // ─── Staff Profile View ───────────────────────────────────────────────────────
 const MAX_AVATAR_ADMIN = 5 * 1024 * 1024
 
-function StaffProfileView({ uid, db, helpers, leaveTypes, saveStaff, resetPassword, deleteUser, setBalance, onBack }) {
+function StaffProfileView({ uid, db, helpers, leaveTypes, saveStaff, resetPassword, newSetupPin, correctClockIn, removeClockIn, deleteUser, setBalance, onBack }) {
+  const [pin, setPin] = useState('')
   const u = db.users[uid]
   const [memo, setMemo]           = useState(u?.memo || '')
   const [memoSaved, setMemoSaved] = useState(false)
@@ -379,7 +323,6 @@ function StaffProfileView({ uid, db, helpers, leaveTypes, saveStaff, resetPasswo
     .slice().sort((a, b) => (a === 0 ? 7 : a) - (b === 0 ? 7 : b))
     .map((d) => DAY_NAMES[d]).join(', ')
 
-  const attendance = (db.attendance[uid] || []).slice(0, 15)
   const leaves     = (db.leaves[uid]     || []).slice(0, 15)
   const breakages  = (db.breakages?.[uid] || []).slice(0, 15)
 
@@ -458,8 +401,14 @@ function StaffProfileView({ uid, db, helpers, leaveTypes, saveStaff, resetPasswo
           </div>
 
           <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {u.mustSetPw && <div className="warn-box">{u.hasPin ? 'Has not used their one-time PIN yet.' : 'Has no password. Give them a one-time PIN so they can sign in.'}</div>}
+            <button className="ghost-btn" onClick={() => {
+              if (!u.mustSetPw && !confirm(`Give ${u.name} a one-time PIN? Their old password stops working and they are signed out.`)) return
+              newSetupPin(uid).then(setPin).catch((err) => alert(err.message))
+            }}>Give a one-time PIN</button>
+            {pin && <PinModal name={u.name} username={uid} pin={pin} onClose={() => setPin('')} />}
             <button className="ghost-btn" onClick={() => setShowReset((r) => !r)}>
-              {showReset ? 'Cancel' : 'Reset password'}
+              {showReset ? 'Cancel' : 'Set a password for them'}
             </button>
             {showReset && (
               <div>
@@ -475,7 +424,7 @@ function StaffProfileView({ uid, db, helpers, leaveTypes, saveStaff, resetPasswo
               </div>
             )}
             <button className="ghost-btn danger-text"
-              onClick={() => { if (confirm(`Delete ${u.name}? This cannot be undone.`)) { deleteUser(uid); onBack() } }}>
+              onClick={() => { if (confirm(`Delete ${u.name}? This cannot be undone.`)) deleteUser(uid).then(onBack).catch((err) => alert(err.message)) }}>
               Delete staff member
             </button>
           </div>
@@ -516,31 +465,9 @@ function StaffProfileView({ uid, db, helpers, leaveTypes, saveStaff, resetPasswo
         </div>
       )}
 
-      {/* Recent attendance */}
-      <div className="section-title">Recent attendance</div>
-      <div className="table-card" style={{ marginBottom: 20 }}>
-        <table>
-          <thead><tr><th>Date</th><th>In</th><th>Branch</th><th>Timing</th></tr></thead>
-          <tbody>
-            {attendance.length === 0
-              ? <tr><td colSpan="4" className="empty-cell">No attendance records</td></tr>
-              : attendance.map((rec) => (
-                <tr key={rec.id || rec.date}>
-                  <td>{helpers.fmtDate(rec.date)}</td>
-                  <td>{rec.in}</td>
-                  <td>{rec.branchName}</td>
-                  <td>
-                    <div className="stack-inline">
-                      {helpers.getTimingBadges(rec).map((t) => (
-                        <Badge key={t} tone={t.includes('Late') || t.includes('early') ? 'warn' : 'success'}>{t}</Badge>
-                      ))}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-          </tbody>
-        </table>
-      </div>
+      {/* Attendance and corrections */}
+      <div className="section-title">Attendance</div>
+      <Corrections db={db} uid={uid} helpers={helpers} correctClockIn={correctClockIn} removeClockIn={removeClockIn} />
 
       {/* Leave history */}
       <div className="section-title">Leave history</div>
@@ -599,7 +526,9 @@ function StaffProfileView({ uid, db, helpers, leaveTypes, saveStaff, resetPasswo
 }
 
 // ─── Staff CRUD ──────────────────────────────────────────────────────────────
-function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, setBalance, resetPassword }) {
+function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, setBalance, resetPassword, newSetupPin, correctClockIn, removeClockIn }) {
+  const [created, setCreated] = useState(null)
+  const [createError, setCreateError] = useState('')
   const [profileUid, setProfileUid] = useState(null)
   const [createModal, setCreateModal] = useState(false)
   const [createForm, setCreateForm]   = useState({ name: '', username: '', role: 'staff', branchIds: [], reportsTo: '' })
@@ -663,9 +592,13 @@ function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, s
         startDate: edit.startDate || null,
       })
       await Promise.all(
-        leaveTypes.map((lt) => setBalance(uid, lt.id, 'total', edit[`bal_${lt.id}`] ?? 0))
+        // Only what was edited, so a holiday credit added meanwhile isn't undone.
+        leaveTypes.filter((lt) => edit[`bal_${lt.id}`] !== initEdit(uid)[`bal_${lt.id}`])
+          .map((lt) => setBalance(uid, lt.id, 'total', edit[`bal_${lt.id}`] ?? 0))
       )
       setRowEdits((prev) => { const n = { ...prev }; delete n[uid]; return n })
+    } catch (err) {
+      alert(err.message || 'Not saved. Please try again.')
     } finally {
       setSaving((prev) => { const n = { ...prev }; delete n[uid]; return n })
     }
@@ -673,7 +606,11 @@ function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, s
 
   const handleCreate = async () => {
     if (!createForm.name.trim() || !createForm.username.trim()) return
-    await addUser({ ...createForm, reportsTo: createForm.reportsTo || null })
+    setCreateError('')
+    try {
+      const { id, pin } = await addUser({ ...createForm, reportsTo: createForm.reportsTo || null })
+      setCreated({ name: createForm.name, username: id, pin })
+    } catch (err) { return setCreateError(err.message) }
     setCreateModal(false)
     setCreateForm({ name: '', username: '', role: 'staff', branchIds: [], reportsTo: '' })
   }
@@ -697,7 +634,8 @@ function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, s
     return (
       <StaffProfileView
         uid={profileUid} db={db} helpers={helpers} leaveTypes={leaveTypes}
-        saveStaff={saveStaff} resetPassword={resetPassword}
+        saveStaff={saveStaff} resetPassword={resetPassword} newSetupPin={newSetupPin}
+        correctClockIn={correctClockIn} removeClockIn={removeClockIn}
         deleteUser={deleteUser} setBalance={setBalance}
         onBack={() => setProfileUid(null)}
       />
@@ -859,6 +797,8 @@ function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, s
         </div>
       </div>
 
+      {created && <PinModal {...created} onClose={() => setCreated(null)} />}
+
       {createModal && (
         <Modal title="Add new team member" onClose={() => setCreateModal(false)}>
           <label className="field"><span>Full name</span>
@@ -891,6 +831,7 @@ function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, s
               ))}
             </div>
           </div>
+          {createError && <div className="error-box">{createError}</div>}
           <button className="primary-btn" onClick={handleCreate}>Create account</button>
         </Modal>
       )}
@@ -1095,8 +1036,7 @@ function SchedulePanel({ db, helpers, assignShift, deleteShift, currentUserId, l
 
   const handleAssign = () => {
     if (!selectedUid || !form.date || !form.branchId) return
-    assignShift(selectedUid, form)
-    setModal(false)
+    assignShift(selectedUid, form).then(() => setModal(false)).catch((err) => alert(err.message))
   }
 
   const handleAssignWeek = async () => {
@@ -1436,18 +1376,6 @@ function LeaveTypesPanel({ db, addLeaveType, saveLeaveType, deleteLeaveType }) {
 }
 
 // ─── Main AdminPortal ─────────────────────────────────────────────────────────
-const TABS = [
-  { id: 'attendance', label: 'Attendance' },
-  { id: 'leaves',     label: 'Leave requests' },
-  { id: 'breakages',  label: 'Breakages' },
-  { id: 'schedule',   label: 'Schedule' },
-  { id: 'staff',      label: 'Manage staff' },
-  { id: 'branches',   label: 'Branches' },
-  { id: 'templates',  label: 'Shift templates' },
-  { id: 'leave-types', label: 'Leave types' },
-  { id: 'calendar',   label: 'Calendar' },
-]
-
 export default function AdminPortal({ state }) {
   const {
     db, currentUserId, currentUser, helpers,
@@ -1459,9 +1387,11 @@ export default function AdminPortal({ state }) {
     changePassword, logout,
     addLeaveType, saveLeaveType, deleteLeaveType,
     leaveTypes, loadData, refreshActiveSessions,
+    newSetupPin, saveUsualWeek, correctClockIn, removeClockIn, addHolidayDay, answerSwap, swapsSeen,
   } = state
 
-  const [activeTab, setActiveTab] = useState('attendance')
+  const [activeTab, setActiveTab] = useState('today')
+  const [subs, setSubs] = useState({ roster: 'week', reports: 'monthly', settings: 'branches' })
   const notifiedRef  = useRef(new Set())
   const [lateAlerts, setLateAlerts] = useState([])
 
@@ -1490,10 +1420,7 @@ export default function AdminPortal({ state }) {
       const expStart = shift?.startTime || user?.expectedStart || ''
       if (!expStart || !session.startedAt) return
       const clockedAt = new Date(session.startedAt)
-      const [h, m]    = expStart.split(':').map(Number)
-      const expected  = new Date(clockedAt)
-      expected.setHours(h, m, 0, 0)
-      const lateMin = Math.max(0, Math.round((clockedAt - expected) / 60000))
+      const lateMin = Math.max(0, timeStrToMinutes(sgTime(clockedAt)) - timeStrToMinutes(expStart))
       if (lateMin >= 15) {
         const key = `${uid}-${session.startedAt}`
         if (!notifiedRef.current.has(key)) {
@@ -1510,18 +1437,26 @@ export default function AdminPortal({ state }) {
   }, [])
 
   const pendingCount  = Object.values(db.leaves).flat().filter((l) => l.status === 'pending').length
-  const liveCount     = Object.keys(db.activeSessions || {}).length
-  const breakageCount = Object.values(db.breakages || {}).flat().length
+  const newSwaps = (db.swaps || []).filter((x) => x.status === 'accepted' && !x.seen).length
+  const open = (tab) => { setActiveTab(tab); window.scrollTo(0, 0) }
+
+  const TABS = [
+    { id: 'today',    label: 'Today',    icon: 'home' },
+    { id: 'roster',   label: 'Roster',   icon: 'calendar' },
+    { id: 'requests', label: 'Requests', icon: 'document', count: pendingCount + newSwaps },
+    { id: 'reports',  label: 'Reports',  icon: 'chart' },
+    { id: 'team',     label: 'Team',     icon: 'people' },
+    { id: 'settings', label: 'Settings', icon: 'settings' },
+  ]
+  const SUBS = {
+    roster:   [['week', 'Week by week'], ['usual', 'Usual week'], ['person', 'By person'], ['calendar', 'Calendar']],
+    reports:  [['monthly', 'Monthly report'], ['history', 'Attendance history'], ['breakages', 'Breakages']],
+    settings: [['branches', 'Branches'], ['templates', 'Shift templates'], ['leave-types', 'Leave types']],
+  }
+  const sub = subs[activeTab]
 
   return (
-    <AppShell user={currentUser} onLogout={logout} onChangePassword={changePassword} activeTab={activeTab} onTabChange={setActiveTab}
-      tabs={TABS.map((t) => ({
-        ...t,
-        label: t.id === 'leaves'     && pendingCount  > 0 ? `${t.label} (${pendingCount})`
-             : t.id === 'attendance' && liveCount     > 0 ? `${t.label} ● ${liveCount}`
-             : t.id === 'breakages'  && breakageCount > 0 ? `${t.label} (${breakageCount})`
-             : t.label,
-      }))}>
+    <AppShell user={currentUser} onLogout={logout} onChangePassword={changePassword} activeTab={activeTab} onTabChange={open} layout="admin" tabs={TABS}>
 
       {/* Birthday banners */}
       {todayBirthdays.length > 0 && (
@@ -1546,23 +1481,42 @@ export default function AdminPortal({ state }) {
         </div>
       )}
 
-      {activeTab === 'attendance' && <AttendancePanel db={db} helpers={helpers} />}
-      {activeTab === 'leaves'     && <LeavesPanel db={db} helpers={helpers} actLeave={actLeave} currentUserId={currentUserId} />}
-      {activeTab === 'breakages'  && <BreakagesPanel db={db} helpers={helpers} />}
-      {activeTab === 'schedule'   && <SchedulePanel db={db} helpers={helpers} assignShift={assignShift} deleteShift={deleteShift} currentUserId={currentUserId} loadData={loadData} />}
-      {activeTab === 'staff'      && (
+      {SUBS[activeTab] && (
+        <>
+          <h1 className="page-title">{TABS.find((t) => t.id === activeTab).label}</h1>
+          <div className="sub-tabs">
+            {SUBS[activeTab].map(([id, label]) => (
+              <button key={id} type="button" className={`sub-tab${sub === id ? ' active' : ''}`} onClick={() => setSubs((p) => ({ ...p, [activeTab]: id }))}>{label}</button>
+            ))}
+          </div>
+        </>
+      )}
+
+      {activeTab === 'today' && <Today db={db} helpers={helpers} onOpen={open}><AttendancePanel db={db} helpers={helpers} live /></Today>}
+      {activeTab === 'requests' && <Requests db={db} helpers={helpers} actLeave={actLeave} answerSwap={answerSwap} swapsSeen={swapsSeen} />}
+      {activeTab === 'team' && (
         <StaffPanel db={db} helpers={helpers} leaveTypes={leaveTypes}
           addUser={addUser} saveStaff={saveStaff} deleteUser={deleteUser}
-          setBalance={setBalance} resetPassword={resetPassword} />
+          setBalance={setBalance} resetPassword={resetPassword} newSetupPin={newSetupPin}
+          correctClockIn={correctClockIn} removeClockIn={removeClockIn} />
       )}
-      {activeTab === 'branches'   && <BranchPanel db={db} helpers={helpers} addBranch={addBranch} saveBranch={saveBranch} deleteBranch={deleteBranch} />}
-      {activeTab === 'templates'  && <TemplatesPanel db={db} addShiftTemplate={addShiftTemplate} saveShiftTemplate={saveShiftTemplate} deleteShiftTemplate={deleteShiftTemplate} />}
-      {activeTab === 'leave-types' && <LeaveTypesPanel db={db} addLeaveType={addLeaveType} saveLeaveType={saveLeaveType} deleteLeaveType={deleteLeaveType} />}
-      {activeTab === 'calendar'   && (
+
+      {activeTab === 'roster' && sub === 'week'     && <WeekGrid db={db} helpers={helpers} assignShift={assignShift} deleteShift={deleteShift} />}
+      {activeTab === 'roster' && sub === 'usual'    && <UsualWeek db={db} helpers={helpers} saveUsualWeek={saveUsualWeek} />}
+      {activeTab === 'roster' && sub === 'person'   && <SchedulePanel db={db} helpers={helpers} assignShift={assignShift} deleteShift={deleteShift} currentUserId={currentUserId} loadData={loadData} />}
+      {activeTab === 'roster' && sub === 'calendar' && (
         <CalendarView db={db} helpers={helpers}
           currentUserId={currentUserId} currentUser={currentUser}
           onAddEvent={addCalendarEvent} onDeleteEvent={deleteCalendarEvent} />
       )}
+
+      {activeTab === 'reports' && sub === 'monthly'   && <MonthlyReport db={db} helpers={helpers} addHolidayDay={addHolidayDay} />}
+      {activeTab === 'reports' && sub === 'history'   && <AttendancePanel db={db} helpers={helpers} />}
+      {activeTab === 'reports' && sub === 'breakages' && <BreakagesPanel db={db} helpers={helpers} />}
+
+      {activeTab === 'settings' && sub === 'branches'    && <BranchPanel db={db} helpers={helpers} addBranch={addBranch} saveBranch={saveBranch} deleteBranch={deleteBranch} />}
+      {activeTab === 'settings' && sub === 'templates'   && <TemplatesPanel db={db} addShiftTemplate={addShiftTemplate} saveShiftTemplate={saveShiftTemplate} deleteShiftTemplate={deleteShiftTemplate} />}
+      {activeTab === 'settings' && sub === 'leave-types' && <LeaveTypesPanel db={db} addLeaveType={addLeaveType} saveLeaveType={saveLeaveType} deleteLeaveType={deleteLeaveType} />}
     </AppShell>
   )
 }

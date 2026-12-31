@@ -48,7 +48,8 @@ export default function App() {
     return (
       <SetupScreen
         userId={setupUserId}
-        onSave={(uid, pw) => { setupPassword(uid, pw); setSetupUserId(null) }}
+        onSave={async (uid, pw, pin) => { await setupPassword(uid, pw, pin); setSetupUserId(null) }}
+        onBack={() => setSetupUserId(null)}
       />
     )
   }

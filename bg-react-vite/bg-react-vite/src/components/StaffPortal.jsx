@@ -1,20 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { compressImage, haversineMeters, localDateToStr, todayStr } from '../utils'
+import { compressImage, todayStr } from '../utils'
+import { dateRange, holidayName } from '../attendance'
 import AppShell from './AppShell'
 import Badge from './Badge'
 import CalendarView from './CalendarView'
 import Modal from './Modal'
+import MonthCalendar from './MonthCalendar'
+import { Greeting, HomeExtras, useClockIn } from './staff/Home'
+import More, { HolidaysEarned, MyAttendance } from './staff/More'
+import { SwapRequests, UpcomingShifts } from './staff/Shifts'
 
 const MAX_FILE_BYTES = 3 * 1024 * 1024  // 3 MB
-
-// ─── Stats bar ───────────────────────────────────────────────────────────────
-function Stats({ annualLeft }) {
-  return (
-    <div className="stat-grid">
-      <div className="stat-card"><div className="stat-label">Annual leave left</div><div className="stat-value">{annualLeft}</div><div className="stat-sub">days remaining</div></div>
-    </div>
-  )
-}
 
 // ─── Isolated 1-second sub-components ────────────────────────────────────────
 // These own their own timers so ClockTab itself never re-renders every second.
@@ -57,51 +53,33 @@ function BreakCountdown({ breakStartedAt }) {
 const ROLES_OF_DAY = ['Incharge', 'Barista', 'Service', 'Grab Packer', 'Kitchen Staff', 'Dishwasher']
 
 function ClockTab({ userId, user, db, helpers, clockSession, onClockIn, onBreakStart, onBreakEnd, onSetRoleOfDay }) {
-  const [branchId, setBranchId]         = useState(user.branchIds?.[0] || db.branches[0]?.id || '')
-  const [gpsStatus, setGpsStatus]       = useState('')  // 'checking' | 'ok' | error string
-  const [clockError, setClockError]     = useState('')
+  const todayShift = helpers.getTodayShift(userId)
+  // Their own branches, plus today's branch if a swap or one-off shift put them somewhere else.
+  const branches = [...helpers.getUserBranches(userId)]
+  const shiftBranch = todayShift && helpers.getBranch(todayShift.branchId)
+  if (shiftBranch && !branches.some((b) => b.id === shiftBranch.id)) branches.unshift(shiftBranch)
+  const [picked, setBranchId] = useState('')
+  const branchId = picked || shiftBranch?.id || branches[0]?.id || ''
+  const { busy, error: clockError, holiday, clockIn } = useClockIn(onClockIn)
+  const handleClockIn = () => clockIn(helpers.getBranch(branchId))
   const [breakPending, setBreakPending] = useState(false)
-
-  const handleClockIn = () => {
-    setClockError('')
-    const branch = helpers.getBranch(branchId)
-    if (!branch) return
-    if (!branch.lat || !branch.lng) {
-      onClockIn(branchId, { locOk: false }).catch(err => setClockError(err.message || 'Clock-in failed'))
-      return
-    }
-    setGpsStatus('checking')
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const dist = haversineMeters(pos.coords.latitude, pos.coords.longitude, branch.lat, branch.lng)
-        if (dist <= branch.radius) {
-          setGpsStatus('ok')
-          onClockIn(branchId, { locOk: true }).catch(err => setClockError(err.message || 'Clock-in failed'))
-        } else {
-          setGpsStatus(`Too far — you are ${Math.round(dist)}m from ${branch.name} (max ${branch.radius}m).`)
-        }
-      },
-      (err) => {
-        setGpsStatus(`Location error: ${err.message}. Clock-in blocked.`)
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    )
-  }
+  const [actionError, setActionError] = useState('')
 
   const handleBreakStart = async () => {
     if (breakPending) return
     setBreakPending(true)
-    try { await onBreakStart() } finally { setBreakPending(false) }
+    setActionError('')
+    try { await onBreakStart() } catch (err) { setActionError(err.message) } finally { setBreakPending(false) }
   }
 
   const handleBreakEnd = async () => {
     if (breakPending) return
     setBreakPending(true)
-    try { await onBreakEnd() } finally { setBreakPending(false) }
+    setActionError('')
+    try { await onBreakEnd() } catch (err) { setActionError(err.message) } finally { setBreakPending(false) }
   }
 
-  const todayShift   = helpers.getTodayShift(userId)
-  const todayBranch  = todayShift ? helpers.getBranch(todayShift.branchId) : null
+  const todayBranch  = shiftBranch
   const breakAllowed = todayShift ? todayShift.breakAllowed !== false : true
 
   // ── Clock-in eligibility (mirrors server rules) ──────────────────────────
@@ -129,20 +107,16 @@ function ClockTab({ userId, user, db, helpers, clockSession, onClockIn, onBreakS
 
   return (
     <section>
-      <Stats annualLeft={helpers.getBalanceRemaining(userId, 'Annual Leave')} />
-
+      <Greeting name={user.name} />
       {todayShift
         ? (
-          <div className="info-panel shift-today">
-            <strong>Today's shift:</strong> {helpers.getShiftTemplate(todayShift.templateId)?.name || 'Custom'} &nbsp;
-            {todayShift.startTime}–{todayShift.endTime} at {todayBranch?.name || '—'}
+          <div className="panel shift-today">
+            <small>Today's shift</small>
+            <strong className="shift-line">{helpers.getShiftTemplate(todayShift.templateId)?.name || 'Custom'}, {todayShift.startTime}–{todayShift.endTime}</strong>
+            <span>{todayBranch?.name || '—'}{todayShift.note ? ` · ${todayShift.note}` : ''}</span>
           </div>
         )
-        : (
-          <div className="info-panel" style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}>
-            ⚠️ You have no shift scheduled for today.
-          </div>
-        )}
+        : <div className="info-panel">You have no shift today.</div>}
 
       <div className="panel clock-panel">
         <LiveClock />
@@ -156,7 +130,7 @@ function ClockTab({ userId, user, db, helpers, clockSession, onClockIn, onBreakS
           <label className="field max-280">
             <span>Branch</span>
             <select value={branchId} onChange={(e) => setBranchId(e.target.value)}>
-              {helpers.getUserBranches(userId).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
             </select>
           </label>
         )}
@@ -164,17 +138,13 @@ function ClockTab({ userId, user, db, helpers, clockSession, onClockIn, onBreakS
         {!clockSession.active && clockInBlock && (
           <div className="error-box">{clockInBlock}</div>
         )}
-        {!clockSession.active && gpsStatus === 'checking' && <div className="gps-checking">Checking location…</div>}
-        {!clockSession.active && gpsStatus && gpsStatus !== 'checking' && gpsStatus !== 'ok' && <div className="error-box">{gpsStatus}</div>}
-        {clockError && <div className="error-box">{clockError}</div>}
+        {busy && <div className="gps-checking">{busy}</div>}
+        {(clockError || actionError) && <div className="error-box">{clockError || actionError}</div>}
+        {holiday && <div className="success-box">{holiday}: 1 PH day in lieu has been added for you.</div>}
 
-        <button
-          className="primary-btn"
-          onClick={handleClockIn}
-          disabled={clockSession.active || !!clockInBlock || gpsStatus === 'checking'}
-        >
-          Clock In
-        </button>
+        {!clockSession.active && (
+          <button className="primary-btn clock-btn" onClick={handleClockIn} disabled={!!clockInBlock || !!busy || !branchId}>Clock In</button>
+        )}
 
         {clockSession.active && (
           <>
@@ -185,7 +155,7 @@ function ClockTab({ userId, user, db, helpers, clockSession, onClockIn, onBreakS
                 {ROLES_OF_DAY.map((r) => (
                   <button key={r} type="button"
                     className={`role-chip${clockSession.roleOfDay === r ? ' active' : ''}`}
-                    onClick={() => onSetRoleOfDay(r)}>
+                    onClick={() => { setActionError(''); onSetRoleOfDay(r).catch((err) => setActionError(err.message)) }}>
                     {r}
                   </button>
                 ))}
@@ -254,18 +224,17 @@ function ClockTab({ userId, user, db, helpers, clockSession, onClockIn, onBreakS
   )
 }
 
-// ─── My Schedule ─────────────────────────────────────────────────────────────
-function ScheduleTab({ userId, user, db, helpers, isTeamLead, assignShift, deleteShift }) {
-  const today      = todayStr()
-  const mySchedule = (db.schedules?.[userId] || []).slice().sort((a, b) => a.date.localeCompare(b.date))
-  const upcoming   = mySchedule.filter((s) => s.date >= today)
+// ─── Team schedules (team leads) ─────────────────────────────────────────────
+function TeamSchedules({ userId, user, db, helpers, assignShift, deleteShift }) {
+  const today = todayStr()
 
   // Team lead: assign shifts to their direct reports
   const [assignUid, setAssignUid]  = useState('')
   const [modal, setModal]          = useState(false)
   const [form, setForm]            = useState({ date: today, branchId: user.branchIds?.[0] || '', templateId: '', startTime: '09:00', endTime: '18:00', note: '' })
 
-  const reports = isTeamLead ? helpers.getDirectReports(userId) : []
+  const reports = helpers.getDirectReports(userId)
+  const [error, setError] = useState('')
 
   const handleTemplateChange = (templateId) => {
     const tpl = helpers.getShiftTemplate(templateId)
@@ -274,8 +243,8 @@ function ScheduleTab({ userId, user, db, helpers, isTeamLead, assignShift, delet
 
   const handleAssign = () => {
     if (!assignUid || !form.date || !form.branchId) return
-    assignShift(assignUid, form)
-    setModal(false)
+    setError('')
+    assignShift(assignUid, form).then(() => setModal(false)).catch((err) => setError(err.message))
   }
 
   const ShiftRow = ({ s, uid }) => {
@@ -287,30 +256,15 @@ function ScheduleTab({ userId, user, db, helpers, isTeamLead, assignShift, delet
         <td>{tpl ? <span style={{ color: tpl.color }}>■ {tpl.name}</span> : 'Custom'}</td>
         <td>{branch?.name || '—'}</td>
         <td>{s.note || '—'}</td>
-        {isTeamLead && uid !== userId && (
-          <td><button className="ghost-btn danger-text" onClick={() => deleteShift(uid, s.id)}>Remove</button></td>
-        )}
+        <td><button className="ghost-btn danger-text" onClick={() => deleteShift(uid, s.id).catch((err) => alert(err.message))}>Remove</button></td>
       </tr>
     )
   }
 
   return (
     <section>
-      {/* My upcoming shifts */}
-      <div className="section-title">My upcoming shifts</div>
-      <div className="table-card">
-        <table>
-          <thead><tr><th>Date</th><th>Shift</th><th>Branch</th><th>Note</th></tr></thead>
-          <tbody>
-            {upcoming.length === 0
-              ? <tr><td colSpan="4" className="empty-cell">No upcoming shifts</td></tr>
-              : upcoming.map((s) => <ShiftRow key={s.id} s={s} uid={userId} />)}
-          </tbody>
-        </table>
-      </div>
-
       {/* Team lead: manage team schedules */}
-      {isTeamLead && reports.length > 0 && (
+      {reports.length > 0 && (
         <>
           <div className="section-header" style={{ marginTop: 24 }}>
             <div className="section-title">Team schedules</div>
@@ -360,6 +314,7 @@ function ScheduleTab({ userId, user, db, helpers, isTeamLead, assignShift, delet
                 <label className="field"><span>Start</span><input type="time" value={form.startTime} onChange={(e) => setForm({ ...form, startTime: e.target.value })} /></label>
                 <label className="field"><span>End</span><input type="time" value={form.endTime} onChange={(e) => setForm({ ...form, endTime: e.target.value })} /></label>
               </div>
+              {error && <div className="error-box">{error}</div>}
               <button className="primary-btn" onClick={handleAssign}>Assign shift</button>
             </Modal>
           )}
@@ -387,6 +342,17 @@ function LeaveApplyTab({ userId, db, helpers, onSubmitLeave, leaveTypes }) {
   const [submitting, setSubmitting] = useState(false)
   const fileRef = useRef()
 
+  const [month, setMonth] = useState(todayStr().slice(0, 7))
+  const [showAll, setShowAll] = useState(false)
+  // First tap picks the day, a later day extends it, anything else starts again.
+  const pickDay = (date) => {
+    setSuccess(''); setError('')
+    setForm((f) => (f.start && f.start === f.end && date > f.start ? { ...f, end: date }
+      : f.start === date && f.end === date ? { ...f, start: '', end: '' } : { ...f, start: date, end: date }))
+  }
+  const main = ['Annual Leave', 'PH Off-in-Lieu', 'Sick Leave']
+  const cards = [...main.map((id) => leaveTypes.find((t) => t.id === id)).filter(Boolean), ...leaveTypes.filter((t) => !main.includes(t.id))]
+  const shown = showAll ? cards : cards.filter((t, i) => i < 3 || t.id === form.type)
   const leaveType     = leaveTypes.find((t) => t.id === form.type)
   const needsFile     = leaveType?.requiresFile || false
   const selectedBal   = leaveType ? (balances[leaveType.id] || { total: 0, used: 0 }) : null
@@ -430,55 +396,32 @@ function LeaveApplyTab({ userId, db, helpers, onSubmitLeave, leaveTypes }) {
   }
 
   return (
-    <section className="two-col">
+    <section>
+      <h1 className="page-title">Leave</h1>
+      <div className="type-cards">
+        {shown.map((t) => (
+          <button key={t.id} type="button" className={`type-card${t.id === form.type ? ' active' : ''}`} aria-pressed={t.id === form.type}
+            onClick={() => setForm((f) => ({ ...f, type: t.id, attachment: null }))}>
+            <b className={getRemaining(t) <= 0 ? 'c-bad' : ''}>{getRemaining(t)}</b>
+            <span>{t.id === 'PH Off-in-Lieu' ? 'PH in lieu' : (t.name || t.label).replace(' Leave', '')}</span>
+            <small>{(balances[t.id] || { used: 0 }).used} of {(balances[t.id] || { total: 0 }).total} used</small>
+          </button>
+        ))}
+      </div>
+      {cards.length > 3 && <button type="button" className="link-btn more-types" onClick={() => setShowAll((v) => !v)}>{showAll ? 'Fewer leave types' : 'More leave types'}</button>}
+
       <div className="panel">
-        <div className="section-title">Apply for leave</div>
-        <label className="field">
-          <span>Leave type</span>
-          <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value, attachment: null })}>
-            {leaveTypes.map((t) => {
-              const rem      = getRemaining(t)
-              const dayLabel = rem === 1 ? '1 day left' : `${rem} days left`
-              return (
-                <option key={t.id} value={t.id} disabled={rem <= 0}>
-                  {t.label || t.name} — {rem <= 0 ? '0 days (unavailable)' : dayLabel}{t.requiresFile ? ' *' : ''}
-                </option>
-              )
-            })}
-          </select>
-        </label>
+        <MonthCalendar month={month} onMonth={setMonth} onPick={pickDay} cell={(date) => {
+          const mine = (db.leaves[userId] || []).find((l) => l.status !== 'rejected' && l.start <= date && l.end >= date)
+          const inRange = form.start && date >= form.start && date <= form.end
+          const ph = holidayName(date)
+          return { className: inRange ? 'is-chosen' : mine ? 'st-leave' : ph ? 'is-ph' : '', sub: mine ? 'Leave' : ph ? 'PH' : '', pressed: !!inRange, label: `${date}${ph ? `, ${ph}` : ''}${mine ? ', leave already requested' : ''}` }
+        }} />
+        <p className="hint">Tap a day, or a first and last day. Your manager approves each request.</p>
+      </div>
 
-        {leaveType && selectedBal && (
-          <div style={{
-            display: 'flex', alignItems: 'center', gap: 14,
-            background: hasBalance ? `${leaveType.color}15` : 'var(--danger-bg, #fdecea)',
-            border: `1px solid ${hasBalance ? leaveType.color + '55' : 'var(--danger)'}`,
-            borderRadius: 8, padding: '10px 14px', marginBottom: 4,
-          }}>
-            <span style={{ fontSize: 28, fontWeight: 700, color: hasBalance ? leaveType.color : 'var(--danger)', lineHeight: 1 }}>
-              {selectedRem}
-            </span>
-            <div>
-              <div style={{ fontWeight: 600, fontSize: 14, color: 'var(--text)' }}>
-                {hasBalance ? `day${selectedRem !== 1 ? 's' : ''} remaining` : 'No days remaining'}
-              </div>
-              <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                {selectedBal.used} used of {selectedBal.total} total
-              </div>
-            </div>
-            {!hasBalance && (
-              <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--danger)', fontWeight: 600 }}>
-                Cannot apply
-              </span>
-            )}
-          </div>
-        )}
-
-        <div className="two-col-form">
-          <label className="field"><span>Start date</span><input type="date" value={form.start} onChange={(e) => setForm({ ...form, start: e.target.value })} /></label>
-          <label className="field"><span>End date</span><input type="date" value={form.end} onChange={(e) => setForm({ ...form, end: e.target.value })} /></label>
-        </div>
-
+      <div className="panel">
+        <strong>{requestedDays > 0 ? `${requestedDays} day${requestedDays > 1 ? 's' : ''} of ${leaveType?.name || ''}, ${dateRange(form.start, form.end)}` : 'Choose your dates above'}</strong>
         {requestedDays > 0 && (
           <div style={{
             fontSize: 13, padding: '6px 10px', borderRadius: 6, marginBottom: 8,
@@ -510,33 +453,7 @@ function LeaveApplyTab({ userId, db, helpers, onSubmitLeave, leaveTypes }) {
 
         {error   && <div className="error-box">{error}</div>}
         {success && <div className="success-box">{success}</div>}
-        <p className="hint">* indicates a supporting document is required by Singapore law.</p>
-        <button className="primary-btn" onClick={handleSubmit} disabled={!hasBalance || overBalance || submitting}>{submitting ? 'Sending…' : 'Submit application'}</button>
-      </div>
-
-      <div className="panel">
-        <div className="section-title">Your leave balances</div>
-        <div className="balance-grid">
-          {leaveTypes.map((lt) => {
-            const bal = balances[lt.id] || { total: 0, used: 0 }
-            const rem = bal.total - bal.used
-            const exhausted = rem <= 0
-            return (
-              <div className="balance-card" key={lt.id}
-                style={{
-                  borderTop: `3px solid ${exhausted ? 'var(--muted)' : lt.color}`,
-                  outline: form.type === lt.id ? `2px solid ${lt.color}` : 'none',
-                  opacity: exhausted ? 0.65 : 1,
-                }}>
-                <div className="balance-title" style={{ color: exhausted ? 'var(--muted)' : lt.color }}>{lt.label || lt.name}</div>
-                <div className="balance-value" style={{ color: exhausted ? 'var(--danger)' : lt.color }}>{rem}</div>
-                <div className="balance-sub">{bal.used} used / {bal.total} total</div>
-                {exhausted && <div style={{ fontSize: 11, color: 'var(--danger)', fontWeight: 600, marginTop: 2 }}>Unavailable</div>}
-              </div>
-            )
-          })}
-        </div>
-        <p className="hint" style={{ marginTop: 8 }}>Annual leave and PH Off-in-Lieu are added automatically.</p>
+        <button className="primary-btn" onClick={handleSubmit} disabled={!hasBalance || overBalance || submitting}>{submitting ? 'Sending…' : 'Send request'}</button>
       </div>
     </section>
   )
@@ -584,7 +501,7 @@ function LeaveHistoryTab({ userId, db, helpers, onRevokeLeave }) {
                       : '—'}
                   </td>
                   <td><Badge tone={leave.status === 'approved' ? 'success' : leave.status === 'rejected' ? 'danger' : 'info'}>{helpers.cap(leave.status)}</Badge></td>
-                  <td>{leave.status === 'pending' ? <button className="ghost-btn danger-text" onClick={() => onRevokeLeave(leave.id)}>Revoke</button> : '—'}</td>
+                  <td>{leave.status === 'pending' ? <button className="ghost-btn danger-text" onClick={() => onRevokeLeave(leave.id).catch((err) => alert(err.message))}>Revoke</button> : '—'}</td>
                 </tr>
               )
             })}
@@ -613,7 +530,7 @@ function LeaveHistoryTab({ userId, db, helpers, onRevokeLeave }) {
                     <a href={leave.attachmentUrl} download={leave.attachmentName} className="link-btn">{leave.attachmentName}</a>
                   )}
                   {leave.status === 'pending' && (
-                    <button className="ghost-btn danger-text" onClick={() => onRevokeLeave(leave.id)}>Revoke</button>
+                    <button className="ghost-btn danger-text" onClick={() => onRevokeLeave(leave.id).catch((err) => alert(err.message))}>Revoke</button>
                   )}
                 </div>
               )}
@@ -906,22 +823,21 @@ export default function StaffPortal({ state }) {
     changePassword,
     saveStaff,
     logout,
-    leaveTypes,
+    leaveTypes, askSwap, answerSwap,
   } = state
 
   const isTeamLead = currentUser?.role === 'team_lead'
+  const [activeTab, setActiveTab] = useState('home')
+  const [page, setPage] = useState('')
+  const open = (tab) => { setActiveTab(tab); setPage(''); window.scrollTo(0, 0) }
+  const swapAsks = (db.swaps || []).filter((s) => s.status === 'pending' && s.toUser === currentUserId).length
 
   const TABS = [
-    { id: 'clock',    label: 'Clock in' },
-    { id: 'schedule', label: 'My schedule' },
-    { id: 'leave',    label: 'Apply leave' },
-    { id: 'history',  label: 'My leaves' },
-    { id: 'breakage', label: 'Breakages' },
-    { id: 'calendar', label: 'Calendar' },
-    { id: 'settings', label: 'Settings' },
+    { id: 'home',     label: 'Home',     icon: 'home' },
+    { id: 'schedule', label: 'Schedule', icon: 'calendar', count: swapAsks },
+    { id: 'leave',    label: 'Leave',    icon: 'document' },
+    { id: 'more',     label: 'More',     icon: 'menu' },
   ]
-
-  const [activeTab, setActiveTab] = useState('clock')
 
   const todayBirthdays = useMemo(() => {
     if (!db) return []
@@ -934,18 +850,8 @@ export default function StaffPortal({ state }) {
 
   const saveProfile = useCallback((payload) => saveStaff(currentUserId, payload), [saveStaff, currentUserId])
 
-  const pendingApprovals = isTeamLead
-    ? helpers.getAllSubordinates(currentUserId)
-        .flatMap((uid) => (db.leaves[uid] || []).filter((l) => l.status === 'pending')).length
-    : 0
-
-  const tabsWithBadges = TABS.map((t) => ({
-    ...t,
-    label: t.id === 'leave' && pendingApprovals > 0 ? `${t.label} (${pendingApprovals} pending)` : t.label,
-  }))
-
   return (
-    <AppShell user={currentUser} onLogout={logout} tabs={tabsWithBadges} activeTab={activeTab} onTabChange={setActiveTab}>
+    <AppShell user={currentUser} tabs={TABS} activeTab={activeTab} onTabChange={open} layout="staff">
       {todayBirthdays.length > 0 && (
         <div className="birthday-bar">
           {todayBirthdays.map(({ uid, name, isMe }) => (
@@ -956,55 +862,46 @@ export default function StaffPortal({ state }) {
         </div>
       )}
 
-      {activeTab === 'clock' && (
-        <ClockTab
-          userId={currentUserId} user={currentUser}
-          db={db} helpers={helpers}
-          clockSession={clockSession}
-          onClockIn={clockIn}
-          onBreakStart={breakStart} onBreakEnd={breakEnd}
-          onSetRoleOfDay={setRoleOfDay}
-        />
+      {activeTab === 'home' && (
+        <>
+          <ClockTab
+            userId={currentUserId} user={currentUser}
+            db={db} helpers={helpers}
+            clockSession={clockSession}
+            onClockIn={clockIn}
+            onBreakStart={breakStart} onBreakEnd={breakEnd}
+            onSetRoleOfDay={setRoleOfDay}
+          />
+          <HomeExtras db={db} uid={currentUserId} onOpenSwaps={() => open('schedule')} />
+        </>
       )}
       {activeTab === 'schedule' && (
-        <ScheduleTab
-          userId={currentUserId} user={currentUser}
-          db={db} helpers={helpers}
-          isTeamLead={isTeamLead}
-          assignShift={assignShift} deleteShift={deleteShift}
-        />
+        <>
+          <SwapRequests db={db} uid={currentUserId} helpers={helpers} answerSwap={answerSwap} />
+          <UpcomingShifts db={db} uid={currentUserId} helpers={helpers} askSwap={askSwap} />
+          <button type="button" className="outline-btn wide" onClick={() => { open('more'); setPage('calendar') }}>Open calendar</button>
+          {isTeamLead && (
+            <TeamSchedules userId={currentUserId} user={currentUser} db={db} helpers={helpers} assignShift={assignShift} deleteShift={deleteShift} />
+          )}
+        </>
       )}
       {activeTab === 'leave' && (
-        <LeaveApplyTab
-          userId={currentUserId} db={db} helpers={helpers}
-          onSubmitLeave={submitLeave} leaveTypes={leaveTypes}
-        />
+        <>
+          <LeaveApplyTab userId={currentUserId} db={db} helpers={helpers} onSubmitLeave={submitLeave} leaveTypes={leaveTypes} />
+          <LeaveHistoryTab userId={currentUserId} db={db} helpers={helpers} onRevokeLeave={revokeLeave} />
+        </>
       )}
-      {activeTab === 'history' && (
-        <LeaveHistoryTab
-          userId={currentUserId} db={db} helpers={helpers}
-          onRevokeLeave={revokeLeave}
-        />
-      )}
-      {activeTab === 'breakage' && (
-        <BreakageTab
-          userId={currentUserId} db={db} helpers={helpers}
-          onSubmitBreakage={submitBreakage}
-        />
-      )}
-      {activeTab === 'calendar' && (
-        <CalendarView
-          db={db} helpers={helpers}
-          currentUserId={currentUserId} currentUser={currentUser}
-          onAddEvent={addCalendarEvent} onDeleteEvent={deleteCalendarEvent}
-        />
-      )}
-      {activeTab === 'settings' && (
-        <SettingsTab
-          user={currentUser}
-          onChangePassword={changePassword}
-          onSaveProfile={saveProfile}
-        />
+      {activeTab === 'more' && (
+        <More page={page} onPage={setPage} onLogout={logout}>
+          {page === 'breakage' && <BreakageTab userId={currentUserId} db={db} helpers={helpers} onSubmitBreakage={submitBreakage} />}
+          {page === 'calendar' && (
+            <CalendarView db={db} helpers={helpers} currentUserId={currentUserId} currentUser={currentUser}
+              onAddEvent={addCalendarEvent} onDeleteEvent={deleteCalendarEvent} />
+          )}
+          {page === 'attendance' && <MyAttendance db={db} uid={currentUserId} />}
+          {page === 'holidays' && <HolidaysEarned db={db} uid={currentUserId} helpers={helpers} />}
+          {page === 'settings' && <SettingsTab user={currentUser} onChangePassword={changePassword} onSaveProfile={saveProfile} />}
+        </More>
       )}
     </AppShell>
   )

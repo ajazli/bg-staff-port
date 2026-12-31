@@ -181,6 +181,55 @@ async function migrateTables(client) {
     // number, so an old token can't work on a removed username that is later reused.
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0`,
     `ALTER TABLE users ALTER COLUMN token_version SET DEFAULT (1 + floor(random() * 1000000000))::int`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS setup_pin_hash VARCHAR(100)`,
+    `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS corrected BOOLEAN NOT NULL DEFAULT FALSE`,
+    // Where a shift came from: 'manual', 'usual' (the repeating week) or 'swap'.
+    `ALTER TABLE schedules ADD COLUMN IF NOT EXISTS source VARCHAR(10) NOT NULL DEFAULT 'manual'`,
+    `CREATE TABLE IF NOT EXISTS usual_shifts (
+      user_id       VARCHAR(50) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      weekday       INTEGER     NOT NULL,
+      branch_id     VARCHAR(50) NOT NULL REFERENCES branches(id) ON DELETE CASCADE,
+      template_id   VARCHAR(50) REFERENCES shift_templates(id) ON DELETE SET NULL,
+      start_time    VARCHAR(5)  NOT NULL,
+      end_time      VARCHAR(5)  NOT NULL,
+      note          TEXT        DEFAULT '',
+      break_allowed BOOLEAN     DEFAULT TRUE,
+      PRIMARY KEY (user_id, weekday)
+    )`,
+    // Days the usual week must not fill again, because the shift was removed or swapped away.
+    `CREATE TABLE IF NOT EXISTS roster_skips (
+      user_id VARCHAR(50) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      date    DATE        NOT NULL,
+      reason  VARCHAR(10) NOT NULL,
+      PRIMARY KEY (user_id, date)
+    )`,
+    `CREATE TABLE IF NOT EXISTS shift_swaps (
+      id            SERIAL      PRIMARY KEY,
+      from_user     VARCHAR(50) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      to_user       VARCHAR(50) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      from_shift_id VARCHAR(50) NOT NULL,
+      to_shift_id   VARCHAR(50) NOT NULL,
+      from_date     DATE        NOT NULL,
+      to_date       DATE        NOT NULL,
+      from_shift    JSONB       NOT NULL,
+      to_shift      JSONB       NOT NULL,
+      status        VARCHAR(10) NOT NULL DEFAULT 'pending',
+      admin_seen    BOOLEAN     NOT NULL DEFAULT FALSE,
+      created_at    TIMESTAMPTZ DEFAULT NOW(),
+      decided_at    TIMESTAMPTZ,
+      undone_at     TIMESTAMPTZ
+    )`,
+    // Every change an admin makes to a clock-in. The original time is always kept here.
+    `CREATE TABLE IF NOT EXISTS attendance_changes (
+      id         SERIAL      PRIMARY KEY,
+      user_id    VARCHAR(50) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      date       DATE        NOT NULL,
+      old_time   VARCHAR(5),
+      new_time   VARCHAR(5),
+      reason     TEXT        NOT NULL,
+      changed_by VARCHAR(50) REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    )`,
   ]
   for (const s of stmts) await client.query(s)
 

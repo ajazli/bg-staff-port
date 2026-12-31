@@ -9,6 +9,7 @@
     "start": "node server/index.js",
     "backup": "node server/backup-now.js",
     "restore": "node server/restore.js",
+    "test": "node --test test/*.test.js",
     "preview": "vite preview"
   },
   "dependencies": {

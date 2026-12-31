@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url'
 import { initDb } from './init.js'
 import { keepWarm } from './db.js'
 import { scheduleBackups } from './backup.js'
+import { keepRosterFilled } from './roster.js'
 import { moveToBucket, serveFile } from './files.js'
 import authRoutes       from './routes/auth.js'
 import usersRoutes      from './routes/users.js'
@@ -19,9 +20,12 @@ import calendarRoutes   from './routes/calendar.js'
 import appDataRoutes    from './routes/appdata.js'
 import breakagesRoutes  from './routes/breakages.js'
 import leaveTypesRoutes from './routes/leaveTypes.js'
+import rosterRoutes     from './routes/roster.js'
+import swapsRoutes      from './routes/swaps.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const app  = express()
+app.set('trust proxy', 1)
 const PORT = process.env.PORT || 3001
 
 app.use(cors())
@@ -41,6 +45,8 @@ app.use('/api/calendar',    calendarRoutes)
 app.use('/api/app-data',    appDataRoutes)
 app.use('/api/breakages',   breakagesRoutes)
 app.use('/api/leave-types', leaveTypesRoutes)
+app.use('/api/roster',      rosterRoutes)
+app.use('/api/swaps',       swapsRoutes)
 app.get('/api/files/:kind/:id', serveFile)
 
 // ─── Serve built React app in production ────────────────────────────────────
@@ -58,6 +64,7 @@ initDb()
     console.log(`Server listening on port ${PORT}`)
     keepWarm()
     scheduleBackups()
+    keepRosterFilled()
     moveToBucket().catch((err) => console.error('Moving files failed:', err))
   }))
   .catch((err) => { console.error('Failed to start:', err); process.exit(1) })

@@ -1,7 +1,15 @@
+import fs from 'fs'
 import { Router } from 'express'
 import { pool } from '../db.js'
 import { authenticate } from '../middleware/auth.js'
 import { fileUrl } from '../files.js'
+import { dateStr, sgNow } from '../time.js'
+
+// The name of the built app file, so an open page can tell when a newer version is live.
+let appVersion = ''
+try {
+  appVersion = fs.readFileSync(new URL('../../dist/index.html', import.meta.url), 'utf8').match(/assets\/index-[\w-]+\.js/)?.[0] || ''
+} catch { /* not built, e.g. in development */ }
 
 const router = Router()
 
@@ -24,6 +32,7 @@ function transformUser(row) {
     initials:      row.initials,
     role:          row.role,
     mustSetPw:     row.must_set_pw,
+    hasPin:        row.has_pin,
     branchIds:     row.branch_ids || [],
     reportsTo:     row.reports_to,
     expectedStart: row.expected_start || '',
@@ -62,6 +71,7 @@ function transformAttendance(row) {
     phCreditSkipped:    row.ph_credit_skipped,
     roleOfDay:          row.role_of_day || '',
     breakMinutes:       row.break_minutes || 0,
+    corrected:          row.corrected,
   }
 }
 
@@ -89,6 +99,17 @@ function transformSchedule(row) {
     endTime:      row.end_time,
     note:         row.note,
     breakAllowed: row.break_allowed !== false,
+    source:       row.source,
+  }
+}
+
+// Colleagues see which shift was swapped, never its hours.
+function transformSwap(row) {
+  const shift = (s, date) => ({ date: dateStr(date), branchId: s.branchId, templateId: s.templateId })
+  return {
+    id: row.id, fromUser: row.from_user, toUser: row.to_user, status: row.status,
+    from: shift(row.from_shift, row.from_date), to: shift(row.to_shift, row.to_date),
+    createdAt: row.created_at, decidedAt: row.decided_at, seen: row.admin_seen,
   }
 }
 
@@ -166,7 +187,7 @@ router.get('/', authenticate, async (req, res) => {
     const usersRes = await pool.query(
       `SELECT id, name, initials, role, must_set_pw, branch_ids, reports_to, expected_start, expected_end,
               work_days, memo, birthday, break_allowance_minutes, start_date, uniform_quantity,
-              photo_version, (avatar_key IS NOT NULL OR avatar_url <> '') AS has_file
+              photo_version, (setup_pin_hash IS NOT NULL) AS has_pin, (avatar_key IS NOT NULL OR avatar_url <> '') AS has_file
        FROM users ORDER BY created_at`
     )
     const team = req.user.role === 'team_lead' ? subordinatesOf(uid, usersRes.rows) : []
@@ -176,6 +197,7 @@ router.get('/', authenticate, async (req, res) => {
       branchesRes, templatesRes,
       attendRes, leavesRes, balancesRes,
       schedulesRes, eventsRes, sessionsRes, breakagesRes, leaveTypesRes,
+      swapsRes, usualRes, changesRes,
     ] = await Promise.all([
       pool.query('SELECT * FROM branches ORDER BY name'),
       pool.query('SELECT * FROM shift_templates ORDER BY name'),
@@ -208,6 +230,15 @@ router.get('/', authenticate, async (req, res) => {
         ? pool.query(`${BREAKAGES} ORDER BY date DESC, created_at DESC`)
         : pool.query(`${BREAKAGES} WHERE user_id=$1 ORDER BY date DESC, created_at DESC`, [uid]),
       pool.query('SELECT * FROM leave_types ORDER BY sort_order, name'),
+      // Unanswered requests lapse once either shift's day arrives.
+      pool.query(
+        `SELECT * FROM shift_swaps
+         WHERE ($1 OR from_user=$2 OR to_user=$2) AND created_at > NOW() - interval '120 days'
+           AND NOT (status='pending' AND LEAST(from_date, to_date) <= $3::date)
+         ORDER BY created_at DESC`, [isAdmin, uid, sgNow().date]
+      ),
+      isAdmin ? pool.query('SELECT * FROM usual_shifts ORDER BY user_id, weekday') : { rows: [] },
+      isAdmin ? pool.query('SELECT * FROM attendance_changes ORDER BY created_at DESC') : { rows: [] },
     ])
 
     // Build users map
@@ -253,6 +284,7 @@ router.get('/', authenticate, async (req, res) => {
     })
 
     res.json({
+      appVersion,
       users,
       branches:       branchesRes.rows.map((b) => ({ ...b, lat: b.lat ? Number(b.lat) : null, lng: b.lng ? Number(b.lng) : null })),
       shiftTemplates: templatesRes.rows.map(transformTemplate),
@@ -270,6 +302,14 @@ router.get('/', authenticate, async (req, res) => {
       activeSessions,
       breakages: breakagesMap,
       leaveTypes: leaveTypesRes.rows.map(transformLeaveType),
+      swaps: swapsRes.rows.map(transformSwap),
+      usualWeeks: groupByUser(usualRes.rows, (w) => ({
+        weekday: w.weekday, branchId: w.branch_id, templateId: w.template_id, startTime: w.start_time,
+        endTime: w.end_time, note: w.note || '', breakAllowed: w.break_allowed !== false,
+      })),
+      attendanceChanges: groupByUser(changesRes.rows, (c) => ({
+        date: dateStr(c.date), from: c.old_time, to: c.new_time, reason: c.reason, by: c.changed_by, at: c.created_at,
+      })),
     })
   } catch (err) {
     console.error(err)
