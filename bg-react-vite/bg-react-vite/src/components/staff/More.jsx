@@ -7,7 +7,7 @@ import Icon from '../Icon'
 
 const ITEMS = [
   ['breakage',   'cup',      'Report a breakage', 'With photo, and your past reports'],
-  ['calendar',   'calendar', 'Calendar',          'Events, birthdays and your leave'],
+  ['calendar',   'calendar', 'Calendar',          'Your shifts, leave, events and birthdays'],
   ['attendance', 'chart',    'My attendance',     'Month by month'],
   ['holidays',   'document', 'PH days earned',    'See which holidays you worked'],
   ['settings',   'person',   'Profile',           'Photo, birthday, uniform and password'],

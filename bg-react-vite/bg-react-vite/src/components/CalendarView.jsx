@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react'
-import { localDateToStr, parseLocalDate } from '../utils'
+import { leaveOn } from '../attendance'
+import { localDateToStr, parseLocalDate, todayStr } from '../utils'
+import Badge from './Badge'
 import Modal from './Modal'
 
 const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December']
@@ -67,6 +69,37 @@ export default function CalendarView({ db, helpers, currentUserId, currentUser, 
     return map
   }, [db, visibleUids, currentUserId, helpers, year])
 
+  // Shifts by date, straight from the roster, so swaps show too. Never shows shift times.
+  // Only the admin sees past shifts. Someone on approved leave isn't shown as working.
+  const shiftMap = useMemo(() => {
+    const map = {}
+    const from = isAdmin ? '' : todayStr()
+    visibleUids.forEach((uid) => {
+      ;(db.schedules?.[uid] || []).forEach((s) => {
+        if (s.date < from || leaveOn(db, uid, s.date)) return
+        const tpl = helpers.getShiftTemplate(s.templateId)
+        const list = map[s.date] || (map[s.date] = [])
+        list.push({
+          key: `sh-${s.id}`, mine: uid === currentUserId, swapped: s.source === 'swap', color: tpl?.color || '#5b7fb8',
+          who: uid === currentUserId ? 'My shift' : db.users[uid]?.name || uid,
+          shift: tpl?.name || (s.source === 'clockin' ? 'Added at clock-in' : 'Custom'), branch: helpers.getBranch(s.branchId)?.name || 'No branch',
+        })
+      })
+    })
+    Object.values(map).forEach((list) => list.sort((a, b) =>
+      b.mine - a.mine || a.branch.localeCompare(b.branch) || a.shift.localeCompare(b.shift) || a.who.localeCompare(b.who)))
+    return map
+  }, [db, visibleUids, isAdmin, currentUserId, helpers])
+
+  const shiftChips = (date) => {
+    const list = shiftMap[date] || []
+    const others = list.filter((s) => !s.mine).length
+    return [
+      ...list.filter((s) => s.mine).map((s) => ({ key: s.key, color: s.color, label: `${s.shift}${s.swapped ? ' (swapped)' : ''}` })),
+      ...(others ? [{ key: `on-${date}`, color: '#5b7fb8', label: `${others} on shift` }] : []),
+    ]
+  }
+
   const cells = useMemo(() => {
     const first    = new Date(year, month, 1)
     const last     = new Date(year, month + 1, 0)
@@ -80,8 +113,9 @@ export default function CalendarView({ db, helpers, currentUserId, currentUser, 
   const nextMonth = () => { if (month === 11) { setMonth(0);  setYear(y => y + 1) } else setMonth(m => m + 1) }
   const goToday   = () => { setYear(now.getFullYear()); setMonth(now.getMonth()) }
 
-  const gridEvents = (ds) => eventMap[ds] || []
+  const gridEvents = (ds) => [...shiftChips(ds), ...(eventMap[ds] || [])]
   const allDayEvents = selected ? (eventMap[selected] || []) : []
+  const detailShifts = shiftMap[selected] || []
   const detailEvents = allDayEvents.filter(ev => ev.type !== 'leave')
   const detailLeaves = allDayEvents.filter(ev => ev.type === 'leave')
 
@@ -94,12 +128,13 @@ export default function CalendarView({ db, helpers, currentUserId, currentUser, 
 
   const leaveTypes = db.leaveTypes || []
   const legendItems = [
+    { label: 'Shift', color: '#5b7fb8' },
     { label: 'Calendar Event', color: '#AB47BC' },
     { label: 'Birthday',       color: '#FF4081' },
     ...leaveTypes.map((t) => ({ label: t.label || t.name, color: t.color })),
   ]
 
-  const hasDetail = selected && (allDayEvents.length > 0)
+  const hasDetail = selected && (allDayEvents.length > 0 || detailShifts.length > 0)
 
   return (
     <div className="cal-root">
@@ -138,6 +173,10 @@ export default function CalendarView({ db, helpers, currentUserId, currentUser, 
                 ))}
                 {chips.length > 3 && <div className="cal-chip-more">+{chips.length - 3}</div>}
               </div>
+              {/* Phones have no room for labels, so show dots; tapping the day lists everything */}
+              <div className="cal-dots">
+                {chips.slice(0, 4).map((ev) => <span key={ev.key} style={{ background: ev.color }} />)}
+              </div>
               {isAdmin && (
                 <button className="cal-add-btn" title="Add event"
                   onClick={(e) => { e.stopPropagation(); setAddModal(ds); setSelected(null) }}>+</button>
@@ -163,9 +202,22 @@ export default function CalendarView({ db, helpers, currentUserId, currentUser, 
             </div>
           ))}
 
+          {/* Who is working */}
+          {detailShifts.length > 0 && (
+            <div style={{ marginTop: detailEvents.length > 0 ? 12 : 0 }}>
+              <div style={{ fontWeight: 600, marginBottom: 6, fontSize: 13 }}>Working this day</div>
+              {detailShifts.map((s) => (
+                <div key={s.key} className="cal-detail-row" style={{ borderLeft: `4px solid ${s.color}` }}>
+                  <span className="cal-detail-label"><strong>{s.who}</strong> · {s.shift} · {s.branch}</span>
+                  {s.swapped && <Badge tone="info">Swapped</Badge>}
+                </div>
+              ))}
+            </div>
+          )}
+
           {/* Who is on leave */}
           {detailLeaves.length > 0 && (
-            <div style={{ marginTop: detailEvents.length > 0 ? 12 : 0 }}>
+            <div style={{ marginTop: detailEvents.length + detailShifts.length > 0 ? 12 : 0 }}>
               <div style={{ fontWeight: 600, marginBottom: 6, fontSize: 13 }}>On leave this day</div>
               {detailLeaves.map((ev) => (
                 <div key={ev.key} className="cal-detail-row" style={{ borderLeft: `4px solid ${ev.color}` }}>

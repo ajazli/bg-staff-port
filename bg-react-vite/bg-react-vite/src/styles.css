@@ -232,6 +232,8 @@ th { border-top: none; background: var(--bg-warm); font-size: 11px; text-transfo
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   font-weight: 600; line-height: 1.4;
 }
+.cal-dots { display: none; gap: 3px; flex-wrap: wrap; }
+.cal-dots span { width: 7px; height: 7px; border-radius: 50%; }
 .cal-chip-more { font-size: 10px; color: var(--muted); padding: 1px 4px; }
 .cal-add-btn {
   position: absolute; top: 4px; right: 4px;
@@ -385,7 +387,8 @@ th { border-top: none; background: var(--bg-warm); font-size: 11px; text-transfo
   .cal-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
   .cal-cell { min-height: 60px; }
   .cal-chip { display: none; }
-  .cal-chip-more { display: block; }
+  .cal-chip-more { display: none; }
+  .cal-dots { display: flex; }
   .profile-grid-top { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
