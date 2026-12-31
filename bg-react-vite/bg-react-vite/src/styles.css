@@ -518,3 +518,9 @@ button.mc-day { border-color: var(--border); background: #fff; color: var(--char
 
 /* Space between a form's heading and its first field */
 .correct-grid .field, .shell-staff .panel > strong + * { margin-top: 12px; }
+
+/* Roster: crew headings and per-person undo */
+.roster tbody .crew-row th { position: static; width: auto; background: var(--info-bg); color: var(--amber-dark); padding: 8px 10px; }
+.crew-row span { position: sticky; left: 10px; }
+.row-undo { display: block; padding: 4px 0; font-size: 12px; }
+@media (max-width: 900px) { .save-bar { bottom: calc(74px + env(safe-area-inset-bottom)); } }

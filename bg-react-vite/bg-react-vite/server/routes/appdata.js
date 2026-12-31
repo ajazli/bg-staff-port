@@ -31,6 +31,7 @@ function transformUser(row) {
     name:          row.name,
     initials:      row.initials,
     role:          row.role,
+    crew:          row.crew,
     mustSetPw:     row.must_set_pw,
     hasPin:        row.has_pin,
     branchIds:     row.branch_ids || [],
@@ -185,7 +186,7 @@ router.get('/', authenticate, async (req, res) => {
 
     // Photos and documents are never sent here, only links to them (see files.js).
     const usersRes = await pool.query(
-      `SELECT id, name, initials, role, must_set_pw, branch_ids, reports_to, expected_start, expected_end,
+      `SELECT id, name, initials, role, crew, must_set_pw, branch_ids, reports_to, expected_start, expected_end,
               work_days, memo, birthday, break_allowance_minutes, start_date, uniform_quantity,
               photo_version, (setup_pin_hash IS NOT NULL) AS has_pin, (avatar_key IS NOT NULL OR avatar_url <> '') AS has_file
        FROM users ORDER BY created_at`

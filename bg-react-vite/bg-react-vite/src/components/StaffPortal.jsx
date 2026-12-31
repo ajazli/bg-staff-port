@@ -112,7 +112,7 @@ function ClockTab({ userId, user, db, helpers, clockSession, onClockIn, onBreakS
         ? (
           <div className="panel shift-today">
             <small>Today's shift</small>
-            <strong className="shift-line">{helpers.getShiftTemplate(todayShift.templateId)?.name || 'Custom'}, {todayShift.startTime}–{todayShift.endTime}</strong>
+            <strong className="shift-line">{helpers.getShiftTemplate(todayShift.templateId)?.name || 'Custom'}</strong>
             <span>{todayBranch?.name || '—'}{todayShift.note ? ` · ${todayShift.note}` : ''}</span>
           </div>
         )
@@ -307,13 +307,13 @@ function TeamSchedules({ userId, user, db, helpers, assignShift, deleteShift }) 
               <label className="field"><span>Template</span>
                 <select value={form.templateId} onChange={(e) => handleTemplateChange(e.target.value)}>
                   <option value="">— Custom —</option>
-                  {(db.shiftTemplates || []).map((t) => <option key={t.id} value={t.id}>{t.name} ({t.startTime}–{t.endTime})</option>)}
+                  {(db.shiftTemplates || []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
                 </select>
               </label>
-              <div className="two-col-form">
+              {!form.templateId && <div className="two-col-form">
                 <label className="field"><span>Start</span><input type="time" value={form.startTime} onChange={(e) => setForm({ ...form, startTime: e.target.value })} /></label>
                 <label className="field"><span>End</span><input type="time" value={form.endTime} onChange={(e) => setForm({ ...form, endTime: e.target.value })} /></label>
-              </div>
+              </div>}
               {error && <div className="error-box">{error}</div>}
               <button className="primary-btn" onClick={handleAssign}>Assign shift</button>
             </Modal>

@@ -182,6 +182,8 @@ async function migrateTables(client) {
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0`,
     `ALTER TABLE users ALTER COLUMN token_version SET DEFAULT (1 + floor(random() * 1000000000))::int`,
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS setup_pin_hash VARCHAR(100)`,
+    // 'kitchen', 'service' or '' (not set)
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS crew VARCHAR(10) NOT NULL DEFAULT ''`,
     `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS corrected BOOLEAN NOT NULL DEFAULT FALSE`,
     // Where a shift came from: 'manual', 'usual' (the repeating week) or 'swap'.
     `ALTER TABLE schedules ADD COLUMN IF NOT EXISTS source VARCHAR(10) NOT NULL DEFAULT 'manual'`,

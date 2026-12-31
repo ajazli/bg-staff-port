@@ -44,7 +44,7 @@ export default function Today({ db, helpers, onOpen, children }) {
           <h2 className="card-title">Not in yet</h2>
           {waiting.sort((a, b) => (a.shift.startTime || '').localeCompare(b.shift.startTime || '')).map((p) => (
             <div key={p.uid} className="list-row">
-              <div className="grow"><strong>{p.name}</strong><small>{p.shift.startTime}–{p.shift.endTime} · {helpers.getBranch(p.shift.branchId)?.name || '—'}</small></div>
+              <div className="grow"><strong>{p.name}</strong><small>{helpers.getShiftTemplate(p.shift.templateId)?.name || 'Custom'} · {helpers.getBranch(p.shift.branchId)?.name || '—'}</small></div>
               <Badge tone={p.status === 'missed' ? 'danger' : lateNow(p) ? 'warn' : 'info'}>{p.status === 'missed' ? 'Missed' : lateNow(p) ? 'Late' : 'Due'}</Badge>
             </div>
           ))}

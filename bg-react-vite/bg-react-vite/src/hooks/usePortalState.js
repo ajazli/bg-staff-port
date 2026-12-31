@@ -290,8 +290,8 @@ export function usePortalState() {
   }
 
   // ─── staff CRUD ────────────────────────────────────────────────────────────
-  const addUser = async ({ name, username, role, branchIds, reportsTo }) => {
-    const created = await api.createUser({ name, username, role, branchIds, reportsTo })
+  const addUser = async ({ name, username, role, crew, branchIds, reportsTo }) => {
+    const created = await api.createUser({ name, username, role, crew, branchIds, reportsTo })
     await loadData()
     return created
   }

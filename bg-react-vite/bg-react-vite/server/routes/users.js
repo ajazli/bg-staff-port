@@ -8,6 +8,7 @@ import { BadFile, removeFiles, storeUpload } from '../files.js'
 
 const router = Router()
 
+const CREWS = ['', 'kitchen', 'service']
 const SELF_EDITABLE = ['avatarUrl', 'birthday', 'uniformQuantity']
 router.use(authenticate)
 
@@ -20,18 +21,19 @@ async function newPin() {
 // Create user (admin only)
 router.post('/', requireAdmin, async (req, res) => {
   try {
-    const { name, username, role, branchIds = [], reportsTo = null } = req.body
+    const { name, username, role, crew = '', branchIds = [], reportsTo = null } = req.body
     if (!name || !username) return res.status(400).json({ error: 'Name and username required' })
+    if (!CREWS.includes(crew)) return res.status(400).json({ error: 'Crew must be kitchen or service' })
     const id       = username.trim().toLowerCase().replace(/\s+/g, '')
     const initials = name.split(' ').map((p) => p[0]).join('').slice(0, 2).toUpperCase()
 
     const { pin, hash } = await newPin()
     await transaction(async (client) => {
       await client.query(
-        `INSERT INTO users (id, name, initials, role, must_set_pw, branch_ids, reports_to, expected_start, expected_end, work_days, setup_pin_hash)
-         VALUES ($1,$2,$3,$4,true,$5,$6,$7,$8,'[1,2,3,4,5]',$9)`,
+        `INSERT INTO users (id, name, initials, role, must_set_pw, branch_ids, reports_to, expected_start, expected_end, work_days, setup_pin_hash, crew)
+         VALUES ($1,$2,$3,$4,true,$5,$6,$7,$8,'[1,2,3,4,5]',$9,$10)`,
         [id, name, initials, role || 'staff', JSON.stringify(branchIds), reportsTo || null,
-         role === 'admin' ? '' : '09:00', role === 'admin' ? '' : '18:00', hash]
+         role === 'admin' ? '' : '09:00', role === 'admin' ? '' : '18:00', hash, crew]
       )
       const LEAVE_TYPES = [
         ['Annual Leave',14],['Sick Leave',14],['Hospitalisation Leave',60],['Childcare Leave',6],
@@ -61,10 +63,11 @@ router.put('/:id', async (req, res) => {
     if (req.user.role !== 'admin' && req.user.userId !== id) {
       return res.status(403).json({ error: 'Forbidden' })
     }
-    const { name, role, branchIds, reportsTo, expectedStart, expectedEnd, workDays, memo, avatarUrl, birthday, breakAllowanceMinutes, startDate, uniformQuantity } =
+    const { name, role, crew, branchIds, reportsTo, expectedStart, expectedEnd, workDays, memo, avatarUrl, birthday, breakAllowanceMinutes, startDate, uniformQuantity } =
       req.user.role === 'admin'
         ? req.body
         : Object.fromEntries(SELF_EDITABLE.filter((k) => k in req.body).map((k) => [k, req.body[k]]))
+    if (crew !== undefined && !CREWS.includes(crew)) return res.status(400).json({ error: 'Crew must be kitchen or service' })
     const initials = name ? name.split(' ').map((p) => p[0]).join('').slice(0, 2).toUpperCase() : undefined
 
     const sets = []
@@ -74,6 +77,7 @@ router.put('/:id', async (req, res) => {
 
     if (name          !== undefined) { add('name', name); add('initials', initials) }
     if (role          !== undefined) add('role', role)
+    if (crew          !== undefined) add('crew', crew)
     if (branchIds     !== undefined) add('branch_ids', JSON.stringify(branchIds))
     if (reportsTo     !== undefined) add('reports_to', reportsTo || null)
     if (expectedStart !== undefined) add('expected_start', expectedStart)

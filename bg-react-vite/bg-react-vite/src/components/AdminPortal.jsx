@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { compressImage, localDateToStr, timeStrToMinutes, todayStr } from '../utils'
 import { sgTime } from '../attendance'
+import { CREWS, byCrew } from '../crew'
 import AppShell from './AppShell'
 import Badge from './Badge'
 import CalendarView from './CalendarView'
@@ -531,7 +532,7 @@ function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, s
   const [createError, setCreateError] = useState('')
   const [profileUid, setProfileUid] = useState(null)
   const [createModal, setCreateModal] = useState(false)
-  const [createForm, setCreateForm]   = useState({ name: '', username: '', role: 'staff', branchIds: [], reportsTo: '' })
+  const [createForm, setCreateForm]   = useState({ name: '', username: '', role: 'staff', crew: '', branchIds: [], reportsTo: '' })
   const [rowEdits, setRowEdits]       = useState({})
   const [saving, setSaving]           = useState({})
   const [staffSearch, setStaffSearch] = useState('')
@@ -554,6 +555,7 @@ function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, s
     return {
       name:              u.name || '',
       role:              u.role || 'staff',
+      crew:              u.crew || '',
       branchIds:         [...(u.branchIds || [])],
       expectedStart:     u.expectedStart || '',
       expectedEnd:       u.expectedEnd   || '',
@@ -585,7 +587,7 @@ function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, s
     setSaving((prev) => ({ ...prev, [uid]: true }))
     try {
       await saveStaff(uid, {
-        name: edit.name, role: edit.role, branchIds: edit.branchIds,
+        name: edit.name, role: edit.role, crew: edit.crew, branchIds: edit.branchIds,
         expectedStart: edit.expectedStart, expectedEnd: edit.expectedEnd,
         workDays: edit.workDays,
         breakAllowanceMinutes: edit.breakAllowanceMins,
@@ -612,7 +614,7 @@ function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, s
       setCreated({ name: createForm.name, username: id, pin })
     } catch (err) { return setCreateError(err.message) }
     setCreateModal(false)
-    setCreateForm({ name: '', username: '', role: 'staff', branchIds: [], reportsTo: '' })
+    setCreateForm({ name: '', username: '', role: 'staff', crew: '', branchIds: [], reportsTo: '' })
   }
 
   const toggleCreateBranch = (bid) =>
@@ -662,7 +664,7 @@ function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, s
         <table className="staff-inline-table">
           <thead>
             <tr>
-              <th>Name</th><th>Username</th><th>Role</th><th>Branches</th>
+              <th>Name</th><th>Username</th><th>Role</th><th>Crew</th><th>Branches</th>
               <th>Start</th><th>End</th><th>Work days</th>
               {leaveTypes.map((lt) => (
                 <th key={lt.id} title={lt.name}>{lt.name.split(' ')[0]}</th>
@@ -689,6 +691,12 @@ function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, s
                       onChange={(e) => setField(uid, 'role', e.target.value)}>
                       <option value="staff">Staff</option>
                       <option value="team_lead">Team Lead</option>
+                    </select>
+                  </td>
+                  <td>
+                    <select className="si-select" aria-label="Crew" value={edit.crew}
+                      onChange={(e) => setField(uid, 'crew', e.target.value)}>
+                      {CREWS.map((c) => <option key={c.id} value={c.id}>{c.id ? c.label : 'Not set'}</option>)}
                     </select>
                   </td>
                   <td>
@@ -811,6 +819,11 @@ function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, s
             <select value={createForm.role} onChange={(e) => setCreateForm({ ...createForm, role: e.target.value })}>
               <option value="staff">Staff</option>
               <option value="team_lead">Team Lead</option>
+            </select>
+          </label>
+          <label className="field"><span>Crew</span>
+            <select value={createForm.crew} onChange={(e) => setCreateForm({ ...createForm, crew: e.target.value })}>
+              {CREWS.map((c) => <option key={c.id} value={c.id}>{c.id ? c.label : 'Not set'}</option>)}
             </select>
           </label>
           <label className="field"><span>Reports to</span>
@@ -1094,7 +1107,16 @@ function SchedulePanel({ db, helpers, assignShift, deleteShift, currentUserId, l
     return count
   })()
 
-  const userSchedule = selectedUid ? (db.schedules?.[selectedUid] || []).slice().sort((a, b) => a.date.localeCompare(b.date)) : []
+  // Upcoming shifts soonest first, past shifts latest first, a page at a time.
+  const PAGE_SIZE = 10
+  const [past, setPast] = useState(false)
+  const [page, setPage] = useState(0)
+  const today = todayStr()
+  const shifts = (db.schedules?.[selectedUid] || []).filter((s) => (s.date < today) === past)
+    .sort((a, b) => (past ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date)))
+  const pages = Math.max(1, Math.ceil(shifts.length / PAGE_SIZE))
+  const shownPage = Math.min(page, pages - 1)
+  const userSchedule = shifts.slice(shownPage * PAGE_SIZE, (shownPage + 1) * PAGE_SIZE)
 
   return (
     <div>
@@ -1110,19 +1132,37 @@ function SchedulePanel({ db, helpers, assignShift, deleteShift, currentUserId, l
       </div>
       <label className="field" style={{ maxWidth: 280 }}>
         <span>Select staff member</span>
-        <select value={selectedUid} onChange={(e) => setSelectedUid(e.target.value)}>
+        <select value={selectedUid} onChange={(e) => { setSelectedUid(e.target.value); setPage(0) }}>
           <option value="">— Choose staff —</option>
-          {staffOptions.map(([uid, u]) => <option key={uid} value={uid}>{u.name} ({helpers.cap(u.role)})</option>)}
+          {byCrew(staffOptions).map((g) => (
+            <optgroup key={g.id} label={g.label}>
+              {g.people.map(([uid, u]) => <option key={uid} value={uid}>{u.name} ({helpers.cap(u.role)})</option>)}
+            </optgroup>
+          ))}
         </select>
       </label>
 
       {selectedUid && (
+        <div className="brush-row">
+          <button type="button" className={`pill${past ? '' : ' active'}`} onClick={() => { setPast(false); setPage(0) }}>Upcoming</button>
+          <button type="button" className={`pill${past ? ' active' : ''}`} onClick={() => { setPast(true); setPage(0) }}>Past</button>
+          {pages > 1 && (
+            <>
+              <button type="button" className="pill" disabled={shownPage === 0} onClick={() => setPage(shownPage - 1)}>‹ Previous</button>
+              <span>Page {shownPage + 1} of {pages}</span>
+              <button type="button" className="pill" disabled={shownPage === pages - 1} onClick={() => setPage(shownPage + 1)}>Next ›</button>
+            </>
+          )}
+        </div>
+      )}
+
+      {selectedUid && (
         <div className="table-card">
           <table>
-            <thead><tr><th>Date</th><th>Shift</th><th>Branch</th><th>Time</th><th>Note</th><th>Break</th><th>Breakages</th><th>Action</th></tr></thead>
+            <thead><tr><th>Date</th><th>Shift</th><th>Branch</th><th>Note</th><th>Break</th><th>Breakages</th><th>Action</th></tr></thead>
             <tbody>
               {userSchedule.length === 0
-                ? <tr><td colSpan="8" className="empty-cell">No shifts scheduled</td></tr>
+                ? <tr><td colSpan="7" className="empty-cell">{past ? 'No past shifts' : 'No upcoming shifts'}</td></tr>
                 : userSchedule.map((s) => {
                     const tpl         = helpers.getShiftTemplate(s.templateId)
                     const branch      = helpers.getBranch(s.branchId)
@@ -1132,7 +1172,6 @@ function SchedulePanel({ db, helpers, assignShift, deleteShift, currentUserId, l
                         <td>{helpers.fmtDate(s.date)}</td>
                         <td>{tpl ? <span style={{ color: tpl.color }}>■ {tpl.name}</span> : 'Custom'}</td>
                         <td>{branch?.name || '—'}</td>
-                        <td>{s.startTime} – {s.endTime}</td>
                         <td>{s.note || '—'}</td>
                         <td>{s.breakAllowed !== false ? '✓' : '—'}</td>
                         <td>
@@ -1163,13 +1202,13 @@ function SchedulePanel({ db, helpers, assignShift, deleteShift, currentUserId, l
           <label className="field"><span>Shift template</span>
             <select value={form.templateId} onChange={(e) => handleTemplateChange(e.target.value)}>
               <option value="">— Custom / none —</option>
-              {(db.shiftTemplates || []).map((t) => <option key={t.id} value={t.id}>{t.name} ({t.startTime}–{t.endTime})</option>)}
+              {(db.shiftTemplates || []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
           </label>
-          <div className="two-col-form">
+          {!form.templateId && <div className="two-col-form">
             <label className="field"><span>Start time</span><input type="time" value={form.startTime} onChange={(e) => setForm({ ...form, startTime: e.target.value })} /></label>
             <label className="field"><span>End time</span><input type="time" value={form.endTime} onChange={(e) => setForm({ ...form, endTime: e.target.value })} /></label>
-          </div>
+          </div>}
           <label className="field"><span>Note (optional)</span><input value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /></label>
           <label className="check-chip"><input type="checkbox" checked={form.breakAllowed} onChange={(e)=>setForm({...form,breakAllowed:e.target.checked})} />Allow break</label>
           <button className="primary-btn" onClick={handleAssign}>Assign shift</button>
@@ -1199,13 +1238,13 @@ function SchedulePanel({ db, helpers, assignShift, deleteShift, currentUserId, l
           <label className="field"><span>Shift template</span>
             <select value={weekForm.templateId} onChange={(e) => handleWeekTemplateChange(e.target.value)}>
               <option value="">— Custom / none —</option>
-              {(db.shiftTemplates || []).map((t) => <option key={t.id} value={t.id}>{t.name} ({t.startTime}–{t.endTime})</option>)}
+              {(db.shiftTemplates || []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
           </label>
-          <div className="two-col-form">
+          {!weekForm.templateId && <div className="two-col-form">
             <label className="field"><span>Start time</span><input type="time" value={weekForm.startTime} onChange={(e) => setWeekForm({ ...weekForm, startTime: e.target.value })} /></label>
             <label className="field"><span>End time</span><input type="time" value={weekForm.endTime} onChange={(e) => setWeekForm({ ...weekForm, endTime: e.target.value })} /></label>
-          </div>
+          </div>}
           <label className="check-chip"><input type="checkbox" checked={weekForm.breakAllowed} onChange={(e)=>setWeekForm({...weekForm,breakAllowed:e.target.checked})} />Allow break</label>
           <button className="primary-btn" onClick={handleAssignWeek} disabled={weekForm.days.length === 0 || !weekForm.branchId}>
             Assign {weekForm.days.length} day{weekForm.days.length !== 1 ? 's' : ''}
@@ -1241,13 +1280,13 @@ function SchedulePanel({ db, helpers, assignShift, deleteShift, currentUserId, l
           <label className="field"><span>Shift template</span>
             <select value={recurForm.templateId} onChange={(e) => handleRecurTemplateChange(e.target.value)}>
               <option value="">— Custom / none —</option>
-              {(db.shiftTemplates || []).map((t) => <option key={t.id} value={t.id}>{t.name} ({t.startTime}–{t.endTime})</option>)}
+              {(db.shiftTemplates || []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
           </label>
-          <div className="two-col-form">
+          {!recurForm.templateId && <div className="two-col-form">
             <label className="field"><span>Start time</span><input type="time" value={recurForm.startTime} onChange={(e) => setRecurForm({ ...recurForm, startTime: e.target.value })} /></label>
             <label className="field"><span>End time</span><input type="time" value={recurForm.endTime} onChange={(e) => setRecurForm({ ...recurForm, endTime: e.target.value })} /></label>
-          </div>
+          </div>}
           <label className="check-chip"><input type="checkbox" checked={recurForm.breakAllowed} onChange={(e) => setRecurForm({ ...recurForm, breakAllowed: e.target.checked })} />Allow break</label>
           {recurDateCount > 0 && (
             <div style={{ fontSize: 13, color: 'var(--muted)', marginTop: 4 }}>
@@ -1449,7 +1488,7 @@ export default function AdminPortal({ state }) {
     { id: 'settings', label: 'Settings', icon: 'settings' },
   ]
   const SUBS = {
-    roster:   [['week', 'Week by week'], ['usual', 'Usual week'], ['person', 'By person'], ['calendar', 'Calendar']],
+    roster:   [['week', 'Week by week'], ['usual', 'Usual week (repeats)'], ['person', 'By person'], ['calendar', 'Calendar']],
     reports:  [['monthly', 'Monthly report'], ['history', 'Attendance history'], ['breakages', 'Breakages']],
     settings: [['branches', 'Branches'], ['templates', 'Shift templates'], ['leave-types', 'Leave types']],
   }

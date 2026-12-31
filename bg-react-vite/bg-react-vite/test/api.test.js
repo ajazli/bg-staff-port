@@ -171,6 +171,27 @@ test('usual week fills five weeks and respects changes', async () => {
   assert.ok(r.every((x) => x.source === 'usual' && x.branch_id === 'b1'))
 })
 
+test('clearing a usual week keeps shifts added by hand', async () => {
+  await db.query(`DELETE FROM schedules WHERE user_id='bob'; DELETE FROM roster_skips WHERE user_id='bob'`)
+  await shift('bob', addDays(today, 3), 'b2')
+  const save = (days) => call('PUT', '/roster/usual/bob', { days, replace: false }, t.admin)
+  await save(everyDay())
+  assert.equal((await rosterOf('bob')).length, 35)
+  assert.equal((await save([])).status, 200)
+  const left = await rosterOf('bob')
+  assert.deepEqual(left.map((r) => [r.d, r.source]), [[addDays(today, 3), 'manual']])
+})
+
+test('crew: set by the admin only, and not shown to colleagues', async () => {
+  const set = (crew, token) => call('PUT', '/users/bob', { crew }, token)
+  assert.equal((await set('kitchen', t.admin)).status, 200)
+  assert.equal((await set('bar', t.admin)).status, 400)
+  await set('service', t.bob)
+  const crewSeenBy = async (token) => (await call('GET', '/app-data', null, token)).body.users.bob.crew
+  assert.equal(await crewSeenBy(t.admin), 'kitchen')
+  assert.equal(await crewSeenBy(t.carol), undefined)
+})
+
 test('swaps: offer, accept, undo and all the refusals', async () => {
   await db.query(`DELETE FROM usual_shifts; DELETE FROM roster_skips; DELETE FROM schedules WHERE date > '${today}'`)
   const [d2, d4, d6, d8] = [2, 4, 6, 8].map((n) => addDays(today, n))

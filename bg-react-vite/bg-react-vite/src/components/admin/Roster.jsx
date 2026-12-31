@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { holidayName, leaveOn, mondayOf, shiftDate, shiftOn, shortDay } from '../../attendance'
 import { todayStr } from '../../utils'
+import { byCrew } from '../../crew'
 import Modal from '../Modal'
 
 const WEEK = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']]
@@ -10,8 +11,8 @@ function ShiftCell({ s, helpers, extra }) {
   const tpl = helpers.getShiftTemplate(s.templateId)
   const color = tpl?.color || '#7986CB'
   return (
-    <span className="shift-cell" style={{ borderLeftColor: color, background: `${color}22` }}>
-      <b>{tpl?.name || 'Custom'}</b><span>{s.startTime}–{s.endTime}</span><small>{helpers.getBranch(s.branchId)?.name || 'No branch'}</small>{extra}
+    <span className="shift-cell" title={`${s.startTime}–${s.endTime}`} style={{ borderLeftColor: color, background: `${color}22` }}>
+      <b>{tpl?.name || 'Custom'}</b><small>{helpers.getBranch(s.branchId)?.name || 'No branch'}</small>{extra}
     </span>
   )
 }
@@ -25,6 +26,16 @@ function BranchPick({ db, value, onChange, all }) {
   )
 }
 
+// The rows of a roster table, under Kitchen, Service and "Crew not set" headings.
+function CrewRows({ staff, columns, children }) {
+  return byCrew(staff).map((group) => (
+    <Fragment key={group.id}>
+      <tr className="crew-row"><th scope="rowgroup" colSpan={columns}><span>{group.label} ({group.people.length})</span></th></tr>
+      {group.people.map(children)}
+    </Fragment>
+  ))
+}
+
 // ─── Usual week: choose a shift, then click the days ─────────────────────────
 export function UsualWeek({ db, helpers, saveUsualWeek }) {
   const templates = db.shiftTemplates || []
@@ -33,7 +44,7 @@ export function UsualWeek({ db, helpers, saveUsualWeek }) {
   const [custom, setCustom] = useState({ startTime: '09:00', endTime: '18:00' })
   const [breakAllowed, setBreakAllowed] = useState(true)
   const [drafts, setDrafts] = useState({})
-  const [replace, setReplace] = useState(true)
+  const [replace, setReplace] = useState(false)
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState(null)
   const staff = staffOf(db)
@@ -66,7 +77,20 @@ export function UsualWeek({ db, helpers, saveUsualWeek }) {
     setDrafts((p) => ({ ...p, ...next }))
   }
 
+  const undoEdits = (uid) => setDrafts((p) => { const n = { ...p }; delete n[uid]; return n })
+  const clear = async (uid) => {
+    const { name } = db.users[uid]
+    if (!confirm(`Clear ${name}'s usual week? The shifts it added from tomorrow are removed too. Shifts you added by hand stay.`)) return
+    setSaving(true); setMessage(null)
+    try {
+      await saveUsualWeek(uid, [], false)
+      undoEdits(uid)
+      setMessage({ text: `${name}'s usual week is cleared.` })
+    } catch (err) { setMessage({ bad: true, text: err.message }) } finally { setSaving(false) }
+  }
+
   const save = async () => {
+    if (replace && !confirm('Replace every shift already added from tomorrow for the people you changed? They will only work the days shown here.')) return
     setSaving(true); setMessage(null)
     let done = 0
     try {
@@ -83,10 +107,10 @@ export function UsualWeek({ db, helpers, saveUsualWeek }) {
 
   return (
     <>
-      <p className="muted-copy">Set each person's usual week once. It repeats until you change it.</p>
+      <p className="muted-copy">Set each person's usual week once. It repeats every week until you change or clear it.</p>
       <div className="brush-row">
         <span>Choose a shift, then click the days:</span>
-        {templates.map((t) => <button key={t.id} type="button" className={`pill${brush === t.id ? ' active' : ''}`} onClick={() => setBrush(t.id)}>{t.name} {t.startTime}–{t.endTime}</button>)}
+        {templates.map((t) => <button key={t.id} type="button" className={`pill${brush === t.id ? ' active' : ''}`} onClick={() => setBrush(t.id)}>{t.name}</button>)}
         <button type="button" className={`pill${brush === 'custom' ? ' active' : ''}`} onClick={() => setBrush('custom')}>Custom</button>
         <button type="button" className={`pill${brush === 'off' ? ' active' : ''}`} onClick={() => setBrush('off')}>Off</button>
         <BranchPick db={db} value={branchId} onChange={setBranchId} />
@@ -103,9 +127,11 @@ export function UsualWeek({ db, helpers, saveUsualWeek }) {
         <table className="roster">
           <thead><tr><th>Staff</th>{WEEK.map(([v, l]) => <th key={v}>Every {l}</th>)}</tr></thead>
           <tbody>
-            {staff.map(([uid, u]) => (
+            <CrewRows staff={staff} columns={8}>{([uid, u]) => (
               <tr key={uid} className={drafts[uid] ? 'row-dirty' : ''}>
-                <th scope="row">{u.name}</th>
+                <th scope="row">{u.name}
+                  {drafts[uid] ? <button type="button" className="link-btn row-undo" disabled={saving} onClick={() => undoEdits(uid)}>Discard</button>
+                    : saved(uid).length > 0 && <button type="button" className="link-btn row-undo" disabled={saving} onClick={() => clear(uid)}>Clear</button>}</th>
                 {WEEK.map(([v, l]) => {
                   const s = week(uid).find((d) => d.weekday === v)
                   return (
@@ -115,16 +141,16 @@ export function UsualWeek({ db, helpers, saveUsualWeek }) {
                   )
                 })}
               </tr>
-            ))}
+            )}</CrewRows>
           </tbody>
         </table>
       </div>
       {message && <div className={message.bad ? 'error-box' : 'success-box'}>{message.text}</div>}
       {changed.length > 0 && (
         <div className="save-bar unsaved">
-          <label className="check-chip"><input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />Also replace shifts already added from tomorrow</label>
+          <label className="check-chip"><input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />Replace shifts already added by hand</label>
           <span className="grow" />
-          <button type="button" className="outline-btn" onClick={() => setDrafts({})} disabled={saving}>Discard</button>
+          <button type="button" className="outline-btn" onClick={() => setDrafts({})} disabled={saving}>Discard all</button>
           <button type="button" className="primary-btn" onClick={save} disabled={saving}>{saving ? 'Saving…' : `Save ${changed.length} ${changed.length === 1 ? 'person' : 'people'}`}</button>
         </div>
       )}
@@ -153,7 +179,7 @@ export function WeekGrid({ db, helpers, assignShift, deleteShift }) {
         <table className="roster">
           <thead><tr><th>Staff</th>{dates.map((d) => <th key={d} className={d === today ? 'is-today' : ''}>{shortDay(d)}{holidayName(d) && <small> PH</small>}</th>)}</tr></thead>
           <tbody>
-            {staff.map(([uid, u]) => (
+            <CrewRows staff={staff} columns={8}>{([uid, u]) => (
               <tr key={uid}>
                 <th scope="row">{u.name}</th>
                 {dates.map((d) => {
@@ -166,7 +192,7 @@ export function WeekGrid({ db, helpers, assignShift, deleteShift }) {
                   )
                 })}
               </tr>
-            ))}
+            )}</CrewRows>
           </tbody>
         </table>
       </div>
@@ -196,14 +222,14 @@ function DayModal({ uid, date, shift, db, helpers, assignShift, deleteShift, onC
       <label className="field"><span>Shift</span>
         <select value={form.templateId} onChange={(e) => pick(e.target.value)}>
           <option value="">Custom</option>
-          {templates.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.startTime}–{t.endTime})</option>)}
+          {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
         </select></label>
       <label className="field"><span>Branch</span>
         <select value={form.branchId} onChange={(e) => setForm({ ...form, branchId: e.target.value })}>{db.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label>
-      <div className="two-col-form">
+      {!form.templateId && <div className="two-col-form">
         <label className="field"><span>Start time</span><input type="time" value={form.startTime} onChange={(e) => setForm({ ...form, startTime: e.target.value })} /></label>
         <label className="field"><span>End time</span><input type="time" value={form.endTime} onChange={(e) => setForm({ ...form, endTime: e.target.value })} /></label>
-      </div>
+      </div>}
       <label className="field"><span>Note (optional)</span><input value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /></label>
       <label className="check-chip"><input type="checkbox" checked={form.breakAllowed} onChange={(e) => setForm({ ...form, breakAllowed: e.target.checked })} />Allow break</label>
       {error && <div className="error-box">{error}</div>}
