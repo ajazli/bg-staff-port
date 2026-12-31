@@ -1,8 +1,8 @@
 import { Router } from 'express'
 import bcrypt from 'bcryptjs'
-import jwt from 'jsonwebtoken'
 import { pool } from '../db.js'
 import { authenticate } from '../middleware/auth.js'
+import { forgetUser, issueToken } from '../session.js'
 
 const router = Router()
 
@@ -20,12 +20,7 @@ router.post('/login', async (req, res) => {
     const valid = await bcrypt.compare(password || '', user.password_hash || '')
     if (!valid) return res.status(401).json({ error: 'Incorrect username or password.' })
 
-    const token = jwt.sign(
-      { userId: user.id, role: user.role },
-      process.env.JWT_SECRET,
-      { expiresIn: '12h' }
-    )
-    res.json({ ok: true, token })
+    res.json({ ok: true, token: issueToken(user) })
   } catch (err) {
     console.error(err)
     res.status(500).json({ error: 'Server error' })
@@ -45,12 +40,7 @@ router.post('/setup-password', async (req, res) => {
     )
     if (!rows[0]) return res.status(403).json({ error: 'This account already has a password. Ask your manager to reset it.' })
 
-    const token = jwt.sign(
-      { userId: rows[0].id, role: rows[0].role },
-      process.env.JWT_SECRET,
-      { expiresIn: '12h' }
-    )
-    res.json({ ok: true, token })
+    res.json({ ok: true, token: issueToken(rows[0]) })
   } catch (err) {
     console.error(err)
     res.status(500).json({ error: 'Server error' })
@@ -68,11 +58,17 @@ router.post('/change-password', authenticate, async (req, res) => {
     if (!user) return res.status(404).json({ error: 'User not found' })
 
     const valid = await bcrypt.compare(currentPassword, user.password_hash || '')
-    if (!valid) return res.status(401).json({ error: 'Current password is incorrect.' })
+    if (!valid) return res.status(400).json({ error: 'Current password is incorrect.' })
 
     const hash = await bcrypt.hash(newPassword, 10)
-    await pool.query('UPDATE users SET password_hash = $1 WHERE id = $2', [hash, req.user.userId])
-    res.json({ ok: true })
+    // Signs out every other device; this one gets a fresh token.
+    const updated = await pool.query(
+      'UPDATE users SET password_hash = $1, token_version = token_version + 1 WHERE id = $2 RETURNING id, role, token_version',
+      [hash, req.user.userId]
+    )
+    forgetUser(req.user.userId)
+    if (!updated.rows[0]) return res.status(404).json({ error: 'User not found' })
+    res.json({ ok: true, token: issueToken(updated.rows[0]) })
   } catch (err) {
     console.error(err)
     res.status(500).json({ error: 'Server error' })

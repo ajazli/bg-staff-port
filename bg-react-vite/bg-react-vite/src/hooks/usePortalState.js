@@ -1,19 +1,30 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LEAVE_TYPES, WORKDAY_OPTIONS } from '../data/mockData'
 import { todayStr } from '../utils'
-import { api, clearToken, getToken, setToken } from '../api'
+import { api, clearToken, getToken, setToken, writeCount } from '../api'
+
+const NO_SESSION = { active: false, startedAt: null, branchId: '', branchName: '', locOk: false, onBreak: false, breakStartedAt: null, totalBreakMinutes: 0, roleOfDay: '' }
+
+const toClockSession = (session) => (session
+  ? { active: true, startedAt: session.startedAt, branchId: session.branchId, branchName: session.branchName, locOk: session.locOk, onBreak: session.onBreak || false, breakStartedAt: session.breakStartedAt || null, totalBreakMinutes: session.totalBreakMinutes || 0, roleOfDay: session.roleOfDay || '' }
+  : NO_SESSION)
+
+const STALE_MS = 5 * 60 * 1000
 
 export function usePortalState() {
   const [db,             setDb]             = useState(null)
   const [currentUserId,  setCurrentUserId]  = useState(null)
-  const [clockSession,   setClockSession]   = useState({ active: false, startedAt: null, branchId: '', branchName: '', locOk: false, onBreak: false, breakStartedAt: null, totalBreakMinutes: 0, roleOfDay: '' })
+  const [clockSession,   setClockSession]   = useState(NO_SESSION)
   const [loading,        setLoading]        = useState(true)
+  const [loadFailed,     setLoadFailed]     = useState(false)
+  const lastLoad = useRef({ at: 0, day: '' })
 
   // ─── load all app data from server ────────────────────────────────────────
   const loadData = useCallback(async () => {
     try {
       const data = await api.getAppData()
       setDb(data)
+      lastLoad.current = { at: Date.now(), day: todayStr() }
       return data
     } catch (err) {
       console.error('Failed to load app data:', err)
@@ -21,23 +32,55 @@ export function usePortalState() {
     }
   }, [])
 
-  // On mount: if JWT exists, restore session
-  useEffect(() => {
+  // If signed in, restore the session. A failed load never signs anyone out:
+  // only the server rejecting the token does (see api.js).
+  const restore = useCallback(async () => {
     if (!getToken()) { setLoading(false); return }
-    api.me()
-      .then(async (me) => {
-        if (!me) return
-        const data = await loadData()
-        setCurrentUserId(me.id)
-        // Restore active clock session if server shows one
-        const session = data?.activeSessions?.[me.id]
-        if (session) setClockSession({ active: true, startedAt: session.startedAt, branchId: session.branchId, branchName: session.branchName, locOk: session.locOk, onBreak: session.onBreak || false, breakStartedAt: session.breakStartedAt || null, totalBreakMinutes: session.totalBreakMinutes || 0, roleOfDay: session.roleOfDay || '' })
-      })
-      .catch(() => { clearToken() })
-      .finally(() => setLoading(false))
+    setLoading(true)
+    setLoadFailed(false)
+    try {
+      const [me, data] = await Promise.all([api.me(), loadData()])
+      if (!me || !data) return
+      setCurrentUserId(me.id)
+      setClockSession(toClockSession(data.activeSessions?.[me.id]))
+    } catch {
+      setLoadFailed(true)
+    } finally {
+      setLoading(false)
+    }
   }, [loadData])
 
+  useEffect(() => { restore() }, [restore])
+
   const currentUser = db && currentUserId ? db.users[currentUserId] : null
+
+  // Staff can leave the app open for days, so reload when they come back to it
+  // and when the date changes. Otherwise yesterday's shift and clock-in would still show.
+  const autoRefresh = !!currentUser && currentUser.role !== 'admin'
+  useEffect(() => {
+    if (!autoRefresh) return
+    let busy = false
+    let stopped = false
+    const refresh = async (maxAge) => {
+      if (busy || document.visibilityState !== 'visible') return
+      const { at, day } = lastLoad.current
+      if (day === todayStr() && Date.now() - at < maxAge) return
+      busy = true
+      const writesBefore = writeCount()
+      try {
+        const data = await api.getAppData()
+        // Drop it if the user signed out or changed something (e.g. clocked in) meanwhile.
+        if (!data || stopped || writeCount() !== writesBefore) return
+        lastLoad.current = { at: Date.now(), day: todayStr() }
+        setDb(data)
+        setClockSession(toClockSession(data.activeSessions?.[currentUserId]))
+      } catch { /* offline: keep what is on screen and try again later */ } finally { busy = false }
+    }
+    const onVisible = () => refresh(STALE_MS)
+    const id = setInterval(() => refresh(Infinity), 60_000)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => { stopped = true; clearInterval(id); document.removeEventListener('visibilitychange', onVisible) }
+  }, [autoRefresh, currentUserId])
 
   // ─── helpers (memoised, same interface as before) ──────────────────────────
   const helpers = useMemo(() => {
@@ -104,8 +147,7 @@ export function usePortalState() {
       const data = await loadData()
       const uid  = username.trim().toLowerCase()
       setCurrentUserId(uid)
-      const session = data?.activeSessions?.[uid]
-      if (session) setClockSession({ active: true, startedAt: session.startedAt, branchId: session.branchId, branchName: session.branchName, locOk: session.locOk, onBreak: session.onBreak || false, breakStartedAt: session.breakStartedAt || null, totalBreakMinutes: session.totalBreakMinutes || 0, roleOfDay: session.roleOfDay || '' })
+      setClockSession(toClockSession(data?.activeSessions?.[uid]))
       return { ok: true }
     } catch (err) {
       return { ok: false, error: err.message || 'Login failed.' }
@@ -124,7 +166,8 @@ export function usePortalState() {
   }
 
   const changePassword = async (currentPassword, newPassword) => {
-    await api.changePassword(currentPassword, newPassword)
+    const result = await api.changePassword(currentPassword, newPassword)
+    if (result?.token) setToken(result.token)
   }
 
   const resetPassword = async (uid, newPassword) => {
@@ -133,9 +176,10 @@ export function usePortalState() {
 
   const logout = () => {
     clearToken()
+    setLoadFailed(false)
     setCurrentUserId(null)
     setDb(null)
-    setClockSession({ active: false, startedAt: null, branchId: '', branchName: '', locOk: false, onBreak: false, breakStartedAt: null, totalBreakMinutes: 0, roleOfDay: '' })
+    setClockSession(NO_SESSION)
   }
 
   // ─── clock ─────────────────────────────────────────────────────────────────
@@ -385,6 +429,8 @@ export function usePortalState() {
   return {
     db,
     loading,
+    loadFailed,
+    retryLoad: restore,
     currentUserId,
     currentUser,
     clockSession,

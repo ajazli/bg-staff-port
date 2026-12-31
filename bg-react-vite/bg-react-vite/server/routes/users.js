@@ -2,6 +2,7 @@ import { Router } from 'express'
 import bcrypt from 'bcryptjs'
 import { pool } from '../db.js'
 import { authenticate, requireAdmin } from '../middleware/auth.js'
+import { forgetUser } from '../session.js'
 
 const router = Router()
 
@@ -80,6 +81,7 @@ router.put('/:id', async (req, res) => {
     if (!sets.length) return res.status(400).json({ error: 'Nothing to update' })
     vals.push(id)
     const { rows } = await pool.query(`UPDATE users SET ${sets.join(', ')} WHERE id = $${n} RETURNING id`, vals)
+    forgetUser(id)
     if (!rows[0]) return res.status(404).json({ error: 'User not found' })
 
     res.json(rows[0])
@@ -93,6 +95,7 @@ router.put('/:id', async (req, res) => {
 router.delete('/:id', requireAdmin, async (req, res) => {
   try {
     await pool.query('DELETE FROM users WHERE id = $1', [req.params.id])
+    forgetUser(req.params.id)
     res.json({ ok: true })
   } catch (err) {
     console.error(err)
@@ -109,9 +112,10 @@ router.post('/:id/reset-password', requireAdmin, async (req, res) => {
     }
     const hash = await bcrypt.hash(newPassword, 10)
     const { rows } = await pool.query(
-      'UPDATE users SET password_hash = $1, must_set_pw = false WHERE id = $2 RETURNING id',
+      'UPDATE users SET password_hash = $1, must_set_pw = false, token_version = token_version + 1 WHERE id = $2 RETURNING id',
       [hash, req.params.id]
     )
+    forgetUser(req.params.id)
     if (!rows[0]) return res.status(404).json({ error: 'User not found' })
     res.json({ ok: true })
   } catch (err) {

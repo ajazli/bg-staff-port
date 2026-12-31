@@ -4,7 +4,12 @@ export const getToken   = ()  => localStorage.getItem(TOKEN_KEY)
 export const setToken   = (t) => localStorage.setItem(TOKEN_KEY, t)
 export const clearToken = ()  => localStorage.removeItem(TOKEN_KEY)
 
+// Counts changes sent to the server, so a background refresh can tell its data is already out of date.
+let writes = 0
+export const writeCount = () => writes
+
 async function req(method, path, body) {
+  if (method !== 'GET') writes++
   const token = getToken()
   const res = await fetch(`/api${path}`, {
     method,
@@ -15,11 +20,16 @@ async function req(method, path, body) {
     body: body !== undefined ? JSON.stringify(body) : undefined,
   })
 
-  if (res.status === 401) {
-    clearToken()
+  // A 401 without a token is just a wrong password on the sign-in page.
+  if (res.status === 401 && token) {
+    if (getToken() === token) clearToken()
     window.location.reload()
     return
   }
+
+  // Skip if the user signed out or switched account while this was loading.
+  const renewed = res.headers.get('X-Renewed-Token')
+  if (renewed && getToken() === token) setToken(renewed)
 
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
