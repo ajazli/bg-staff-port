@@ -1,9 +1,13 @@
 import { useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { holidayName, monthName, monthSummary, shortDay } from '../../attendance'
+import { CREWS } from '../../crew'
 import { todayStr } from '../../utils'
+import CrewRows from './CrewRows'
 
 const WORDS = { ontime: 'On time', late: 'Late', leave: 'Leave', missed: 'Missed', due: 'Due' }
+const crewOrder = (r) => CREWS.findIndex((c) => c.id === r.crew)
+const crewName = (id) => CREWS.find((c) => c.id === id).label
 const COLS = [['shifts', 'Shifts'], ['onTime', 'On time'], ['late', 'Late'], ['lateMinutes', 'Minutes late'], ['missed', 'Missed'], ['leaveDays', 'Leave days'], ['holidays', 'PH worked']]
 
 // Quotes stop commas splitting a cell; the apostrophe stops a spreadsheet running a name as a formula.
@@ -12,19 +16,20 @@ const csvCell = (v) => `"${String(v ?? '').replace(/^([=+\-@])/, "'$1").replaceA
 export default function MonthlyReport({ db, helpers, addHolidayDay }) {
   const [month, setMonth] = useState(todayStr().slice(0, 7))
   const [branch, setBranch] = useState('')
+  const [crew, setCrew] = useState('')
   const [error, setError] = useState('')
-  const rows = useMemo(() => Object.entries(db.users).filter(([, u]) => u.role !== 'admin')
-    .map(([uid, u]) => ({ uid, name: u.name, ...monthSummary(db, uid, month, branch) }))
+  const rows = useMemo(() => Object.entries(db.users).filter(([, u]) => u.role !== 'admin' && (!crew || u.crew === crew))
+    .map(([uid, u]) => ({ uid, name: u.name, crew: u.crew || '', ...monthSummary(db, uid, month, branch) }))
     .filter((r) => !branch || r.shifts || r.onTime || r.late || (db.users[r.uid].branchIds || []).includes(branch))
-    .sort((a, b) => a.name.localeCompare(b.name)), [db, month, branch])
+    .sort((a, b) => crewOrder(a) - crewOrder(b) || a.name.localeCompare(b.name)), [db, month, branch, crew])
   const total = (k) => rows.reduce((n, r) => n + r[k], 0)
   const current = todayStr().slice(0, 7)
   const state = month < current ? 'complete' : month === current ? 'so far' : 'not started'
-  const where = branch ? helpers.getBranch(branch)?.name : 'All branches'
+  const where = `${branch ? helpers.getBranch(branch)?.name : 'All branches'}${crew ? ` · ${crewName(crew)}` : ''}`
   const uncredited = rows.flatMap((r) => r.days.filter((d) => d.record && d.holiday && !d.record.phCreditAdded).map((d) => ({ ...d, uid: r.uid, name: r.name })))
 
   const downloadCsv = () => {
-    const lines = [['Staff', ...COLS.map(([, l]) => l)], ...rows.map((r) => [r.name, ...COLS.map(([k]) => r[k])])]
+    const lines = [['Staff', 'Crew', ...COLS.map(([, l]) => l)], ...rows.map((r) => [r.name, crewName(r.crew), ...COLS.map(([k]) => r[k])])]
     const url = URL.createObjectURL(new Blob([`\uFEFF${lines.map((l) => l.map(csvCell).join(',')).join('\r\n')}`], { type: 'text/csv' }))
     const a = document.createElement('a')
     a.href = url; a.download = `monthly-report-${month}.csv`; a.click()
@@ -42,10 +47,10 @@ export default function MonthlyReport({ db, helpers, addHolidayDay }) {
     <table>
       <thead><tr><th>Staff</th>{COLS.map(([k, l]) => <th key={k} className="num">{l}</th>)}</tr></thead>
       <tbody>
-        {rows.map((r) => (
+        <CrewRows staff={rows.map((r) => [r.uid, r])} columns={1 + COLS.length}>{([, r]) => (
           <tr key={r.uid}><td><strong>{r.name}</strong></td>
             {COLS.map(([k]) => <td key={k} className={`num${r[k] && k === 'late' ? ' c-late' : r[k] && k === 'missed' ? ' c-bad' : ''}`}>{r[k]}</td>)}</tr>
-        ))}
+        )}</CrewRows>
       </tbody>
     </table>
   )
@@ -56,6 +61,10 @@ export default function MonthlyReport({ db, helpers, addHolidayDay }) {
         <select className="pill-select" aria-label="Branch" value={branch} onChange={(e) => setBranch(e.target.value)}>
           <option value="">All branches</option>
           {db.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+        </select>
+        <select className="pill-select" aria-label="Crew" value={crew} onChange={(e) => setCrew(e.target.value)}>
+          <option value="">Both crews</option>
+          {CREWS.filter((c) => c.id).map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
         </select>
         <input type="month" aria-label="Month" className="pill-select" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} />
         <button type="button" className="outline-btn" onClick={downloadCsv}>Download CSV</button>

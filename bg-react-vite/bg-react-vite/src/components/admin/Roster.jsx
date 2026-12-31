@@ -1,7 +1,7 @@
-import { Fragment, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { holidayName, leaveOn, mondayOf, shiftDate, shiftOn, shortDay } from '../../attendance'
 import { todayStr } from '../../utils'
-import { byCrew } from '../../crew'
+import CrewRows from './CrewRows'
 import Modal from '../Modal'
 
 const WEEK = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']]
@@ -24,16 +24,6 @@ function BranchPick({ db, value, onChange, all }) {
       {db.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
     </select>
   )
-}
-
-// The rows of a roster table, under Kitchen, Service and "Crew not set" headings.
-function CrewRows({ staff, columns, children }) {
-  return byCrew(staff).map((group) => (
-    <Fragment key={group.id}>
-      <tr className="crew-row"><th scope="rowgroup" colSpan={columns}><span>{group.label} ({group.people.length})</span></th></tr>
-      {group.people.map(children)}
-    </Fragment>
-  ))
 }
 
 // ─── Usual week: choose a shift, then click the days ─────────────────────────

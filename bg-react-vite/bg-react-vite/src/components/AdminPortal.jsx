@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { compressImage, localDateToStr, timeStrToMinutes, todayStr } from '../utils'
 import { sgTime } from '../attendance'
 import { CREWS, byCrew } from '../crew'
+import CrewRows from './admin/CrewRows'
+import SetCrews from './admin/SetCrews'
 import AppShell from './AppShell'
 import Badge from './Badge'
 import CalendarView from './CalendarView'
@@ -82,7 +84,7 @@ function AttendancePanel({ db, helpers, live = false }) {
             <tbody>
               {activeSessions.length === 0
                 ? <tr><td colSpan="7" className="empty-cell">No one is currently clocked in</td></tr>
-                : activeSessions.map(({ uid, user, session, expStart, lateMin, branch }) => {
+                : <CrewRows staff={activeSessions.map((s) => [s.uid, s.user || {}, s])} columns={7}>{([, , { uid, user, session, expStart, lateMin, branch }]) => {
                   const allowance = user?.breakAllowanceMinutes || 0
                   let breakCell
                   if (session.onBreak) {
@@ -115,7 +117,7 @@ function AttendancePanel({ db, helpers, live = false }) {
                       <td><Badge tone={session.locOk ? 'success' : 'danger'}>{session.locOk ? 'On-site' : 'Flagged'}</Badge></td>
                     </tr>
                   )
-                })}
+                }}</CrewRows>}
             </tbody>
           </table>
         </div>
@@ -606,6 +608,12 @@ function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, s
     }
   }
 
+  const setCrew = async (uid, crew) => {
+    await saveStaff(uid, { crew })
+    // Keep any other unsaved edits in that row.
+    setRowEdits((prev) => (prev[uid] ? { ...prev, [uid]: { ...prev[uid], crew } } : prev))
+  }
+
   const handleCreate = async () => {
     if (!createForm.name.trim() || !createForm.username.trim()) return
     setCreateError('')
@@ -660,6 +668,8 @@ function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, s
         </div>
       </div>
 
+      <SetCrews users={db.users} setCrew={setCrew} />
+
       <div className="table-card">
         <table className="staff-inline-table">
           <thead>
@@ -676,7 +686,7 @@ function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, s
             </tr>
           </thead>
           <tbody>
-            {nonAdminUsers.map(([uid]) => {
+            <CrewRows staff={nonAdminUsers} columns={12 + leaveTypes.length}>{([uid]) => {
               const edit  = getEdit(uid)
               const dirty = !!rowEdits[uid]
               return (
@@ -694,9 +704,9 @@ function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, s
                     </select>
                   </td>
                   <td>
-                    <select className="si-select" aria-label="Crew" value={edit.crew}
+                    <select className="si-select" style={{ width: 110 }} aria-label="Crew" value={edit.crew}
                       onChange={(e) => setField(uid, 'crew', e.target.value)}>
-                      {CREWS.map((c) => <option key={c.id} value={c.id}>{c.id ? c.label : 'Not set'}</option>)}
+                      {CREWS.map((c) => <option key={c.id} value={c.id}>{c.id ? c.label.replace(' crew', '') : 'Not set'}</option>)}
                     </select>
                   </td>
                   <td>
@@ -752,7 +762,7 @@ function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, s
                   </td>
                 </tr>
               )
-            })}
+            }}</CrewRows>
           </tbody>
         </table>
       </div>
@@ -780,7 +790,7 @@ function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, s
               </tr>
             </thead>
             <tbody>
-              {Object.entries(db.users).filter(([, u]) => u.role !== 'admin').map(([uid, u]) => {
+              <CrewRows staff={Object.entries(db.users).filter(([, u]) => u.role !== 'admin')} columns={5}>{([uid, u]) => {
                 const attRecs = (db.attendance[uid] || []).filter((r) => r.date?.startsWith(perfMonth))
                 const lateCount = attRecs.filter((r) => r.isLate || r.lateMinutes > 0).length
                 const lateMins  = attRecs.reduce((s, r) => s + (r.lateMinutes || 0), 0)
@@ -799,7 +809,7 @@ function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, s
                     <td style={{ color: overshootCount > 0 ? 'var(--danger)' : 'inherit' }}>{overshootCount > 0 ? overshootCount : '—'}</td>
                   </tr>
                 )
-              })}
+              }}</CrewRows>
             </tbody>
           </table>
         </div>

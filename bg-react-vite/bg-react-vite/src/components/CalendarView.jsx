@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { leaveOn } from '../attendance'
+import { byCrew } from '../crew'
 import { localDateToStr, parseLocalDate, todayStr } from '../utils'
 import Badge from './Badge'
 import Modal from './Modal'
@@ -80,7 +81,7 @@ export default function CalendarView({ db, helpers, currentUserId, currentUser, 
         const tpl = helpers.getShiftTemplate(s.templateId)
         const list = map[s.date] || (map[s.date] = [])
         list.push({
-          key: `sh-${s.id}`, mine: uid === currentUserId, swapped: s.source === 'swap', color: tpl?.color || '#5b7fb8',
+          key: `sh-${s.id}`, crew: db.users[uid]?.crew, mine: uid === currentUserId, swapped: s.source === 'swap', color: tpl?.color || '#5b7fb8',
           who: uid === currentUserId ? 'My shift' : db.users[uid]?.name || uid,
           shift: tpl?.name || (s.source === 'clockin' ? 'Added at clock-in' : 'Custom'), branch: helpers.getBranch(s.branchId)?.name || 'No branch',
         })
@@ -116,6 +117,8 @@ export default function CalendarView({ db, helpers, currentUserId, currentUser, 
   const gridEvents = (ds) => [...shiftChips(ds), ...(eventMap[ds] || [])]
   const allDayEvents = selected ? (eventMap[selected] || []) : []
   const detailShifts = shiftMap[selected] || []
+  // Only the admin is sent people's crews.
+  const shiftGroups = isAdmin ? byCrew(detailShifts.map((s) => [s.key, s])) : [{ id: 'all', people: detailShifts.map((s) => [s.key, s]) }]
   const detailEvents = allDayEvents.filter(ev => ev.type !== 'leave')
   const detailLeaves = allDayEvents.filter(ev => ev.type === 'leave')
 
@@ -206,11 +209,16 @@ export default function CalendarView({ db, helpers, currentUserId, currentUser, 
           {detailShifts.length > 0 && (
             <div style={{ marginTop: detailEvents.length > 0 ? 12 : 0 }}>
               <div style={{ fontWeight: 600, marginBottom: 6, fontSize: 13 }}>Working this day</div>
-              {detailShifts.map((s) => (
+              {shiftGroups.map((g) => (
+                <section key={g.id}>
+                  {g.label && <h3 className="crew-title">{g.label} ({g.people.length})</h3>}
+                  {g.people.map(([, s]) => (
                 <div key={s.key} className="cal-detail-row" style={{ borderLeft: `4px solid ${s.color}` }}>
                   <span className="cal-detail-label"><strong>{s.who}</strong> · {s.shift} · {s.branch}</span>
                   {s.swapped && <Badge tone="info">Swapped</Badge>}
                 </div>
+                  ))}
+                </section>
               ))}
             </div>
           )}
