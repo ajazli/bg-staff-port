@@ -1,6 +1,8 @@
 import crypto from 'crypto'
 import { pool } from './db.js'
-import { bucketReady, deleteObject, getObject, putObject } from './storage.js'
+import { openBucket } from './storage.js'
+
+const bucket = openBucket('FILES')
 
 // A file is either inline in its row as a data: URL, or in the bucket under the row's key.
 const KINDS = {
@@ -22,10 +24,10 @@ export async function storeUpload(kind, value) {
   if (!value) return { inline: null, key: null }
   const file = parseDataUrl(value)
   if (!file || !file.body.length) throw new BadFile('That file could not be read. Please choose it again.')
-  if (bucketReady) {
+  if (bucket) {
     const key = `${kind}/${crypto.randomUUID()}`
     try {
-      await putObject(key, file.body, file.mime)
+      await bucket.put(key, file.body, file.mime)
       return { inline: null, key }
     } catch (err) {
       // Don't lose the upload: keep it in the row, and moveToBucket() retries at the next start.
@@ -36,9 +38,9 @@ export async function storeUpload(kind, value) {
 }
 
 export async function removeFiles(keys) {
-  if (!bucketReady) return
+  if (!bucket) return
   for (const key of keys.filter(Boolean)) {
-    try { await deleteObject(key) } catch (err) { console.error('Could not delete stored file:', err.message) }
+    try { await bucket.remove(key) } catch (err) { console.error('Could not delete stored file:', err.message) }
   }
 }
 
@@ -73,7 +75,7 @@ export async function serveFile(req, res) {
       `SELECT ${spec.key} AS key, CASE WHEN ${spec.key} IS NULL THEN ${spec.inline} END AS inline
        FROM ${spec.table} WHERE id = $1 AND ${spec.version} = $2`, [id, Number(v)]
     )
-    const file = rows[0]?.key ? await getObject(rows[0].key) : rows[0]?.inline ? parseDataUrl(rows[0].inline) : null
+    const file = rows[0]?.key ? await bucket.get(rows[0].key) : rows[0]?.inline ? parseDataUrl(rows[0].inline) : null
     if (!file) return res.status(404).json({ error: 'File not found' })
 
     // Uploads are untrusted: only show known-safe types in the browser, download the rest.
@@ -96,7 +98,7 @@ export async function serveFile(req, res) {
 // Each copy is read back and compared before the row points to it. The original
 // stays in the database until it is cleared separately, so nothing can be lost.
 export async function moveToBucket() {
-  if (!bucketReady) return
+  if (!bucket) return
   let moved = 0, failed = 0
   for (const [kind, spec] of Object.entries(KINDS)) {
     const { rows } = await pool.query(
@@ -109,8 +111,8 @@ export async function moveToBucket() {
         const { rows: [row] } = await pool.query(`SELECT ${spec.inline} AS inline FROM ${spec.table} WHERE id = $1`, [id])
         const file = row?.inline && parseDataUrl(row.inline)
         if (!file) { failed++; continue }
-        await putObject(key, file.body, file.mime)
-        const copy = await getObject(key)
+        await bucket.put(key, file.body, file.mime)
+        const copy = await bucket.get(key)
         if (!copy.body.equals(file.body)) throw new Error('stored copy does not match')
         const done = await pool.query(
           `UPDATE ${spec.table} SET ${spec.key} = $1 WHERE id = $2 AND ${spec.key} IS NULL AND ${spec.version} = $3`,

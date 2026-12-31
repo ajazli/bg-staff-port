@@ -327,12 +327,17 @@ async function seedData(client) {
   console.log('Seed complete.')
 }
 
+// The tables without any starting data, for restoring a backup into.
+export async function createSchema(client) {
+  await createTables(client)
+  await migrateTables(client)
+}
+
 export async function initDb() {
   const client = await pool.connect()
   try {
     await client.query('BEGIN')
-    await createTables(client)
-    await migrateTables(client)
+    await createSchema(client)
     await seedData(client)
     await client.query('COMMIT')
     console.log('Database initialised.')
