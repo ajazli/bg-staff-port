@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { LEAVE_TYPES, WORKDAY_OPTIONS } from '../data/mockData'
+import { todayStr } from '../utils'
 import { api, clearToken, getToken, setToken } from '../api'
 
 export function usePortalState() {
@@ -87,7 +88,7 @@ export function usePortalState() {
       getLeaveType: (id) => (db.leaveTypes || LEAVE_TYPES).find((t) => t.id === id) || null,
       getShiftTemplate: (id)  => (db.shiftTemplates || []).find((t) => t.id === id) || null,
       getTodayShift: (uid) => {
-        const today = new Date().toISOString().slice(0, 10)
+        const today = todayStr()
         return (db.schedules?.[uid] || []).find((s) => s.date === today) || null
       },
     }

@@ -4,6 +4,8 @@ import { pool } from '../db.js'
 import { authenticate, requireAdmin } from '../middleware/auth.js'
 
 const router = Router()
+
+const SELF_EDITABLE = ['avatarUrl', 'birthday', 'uniformQuantity']
 router.use(authenticate)
 
 // Create user (admin only)
@@ -50,7 +52,10 @@ router.put('/:id', async (req, res) => {
     if (req.user.role !== 'admin' && req.user.userId !== id) {
       return res.status(403).json({ error: 'Forbidden' })
     }
-    const { name, role, branchIds, reportsTo, expectedStart, expectedEnd, workDays, memo, avatarUrl, birthday, breakAllowanceMinutes, startDate, uniformQuantity } = req.body
+    const { name, role, branchIds, reportsTo, expectedStart, expectedEnd, workDays, memo, avatarUrl, birthday, breakAllowanceMinutes, startDate, uniformQuantity } =
+      req.user.role === 'admin'
+        ? req.body
+        : Object.fromEntries(SELF_EDITABLE.filter((k) => k in req.body).map((k) => [k, req.body[k]]))
     const initials = name ? name.split(' ').map((p) => p[0]).join('').slice(0, 2).toUpperCase() : undefined
 
     const sets = []
@@ -74,7 +79,7 @@ router.put('/:id', async (req, res) => {
 
     if (!sets.length) return res.status(400).json({ error: 'Nothing to update' })
     vals.push(id)
-    const { rows } = await pool.query(`UPDATE users SET ${sets.join(', ')} WHERE id = $${n} RETURNING *`, vals)
+    const { rows } = await pool.query(`UPDATE users SET ${sets.join(', ')} WHERE id = $${n} RETURNING id`, vals)
     if (!rows[0]) return res.status(404).json({ error: 'User not found' })
 
     res.json(rows[0])

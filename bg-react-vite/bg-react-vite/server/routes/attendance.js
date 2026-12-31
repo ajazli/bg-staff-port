@@ -111,7 +111,16 @@ router.post('/role-of-day', async (req, res) => {
     const uid  = req.user.userId
     const { role } = req.body
     if (!role) return res.status(400).json({ error: 'Role required' })
-    await pool.query('UPDATE active_sessions SET role_of_day=$1 WHERE user_id=$2', [role, uid])
+    const { rowCount } = await pool.query(
+      'UPDATE active_sessions SET role_of_day=$1 WHERE user_id=$2', [role, uid]
+    )
+    if (!rowCount) return res.status(400).json({ error: 'No active clock-in session' })
+    await pool.query(
+      `UPDATE attendance a SET role_of_day=$1 FROM active_sessions s
+       WHERE s.user_id=$2 AND a.user_id=s.user_id
+         AND a.date=(s.started_at AT TIME ZONE 'Asia/Singapore')::date`,
+      [role, uid]
+    )
     res.json({ ok: true })
   } catch (err) {
     console.error(err)
@@ -159,6 +168,12 @@ router.post('/break-end', async (req, res) => {
       `UPDATE active_sessions SET on_break=false, break_started_at=NULL,
        total_break_minutes=total_break_minutes+$1 WHERE user_id=$2`,
       [breakMins, uid]
+    )
+    await pool.query(
+      `UPDATE attendance a SET break_minutes=s.total_break_minutes FROM active_sessions s
+       WHERE s.user_id=$1 AND a.user_id=s.user_id
+         AND a.date=(s.started_at AT TIME ZONE 'Asia/Singapore')::date`,
+      [uid]
     )
     res.json({ ok: true, breakMinutes: breakMins })
   } catch (err) {

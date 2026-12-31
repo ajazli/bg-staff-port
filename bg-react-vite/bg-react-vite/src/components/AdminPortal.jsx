@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { compressImage, localDateToStr } from '../utils'
+import { compressImage, localDateToStr, todayStr } from '../utils'
 import AppShell from './AppShell'
 import Badge from './Badge'
 import CalendarView from './CalendarView'
@@ -66,7 +66,7 @@ function LeavesPanel({ db, helpers, actLeave, currentUserId }) {
 
 // ─── Live Attendance ─────────────────────────────────────────────────────────
 function AttendancePanel({ db, helpers }) {
-  const today = localDateToStr(new Date())
+  const today = todayStr()
   const [tab, setTab] = useState('live')
   const [histFilter, setHistFilter] = useState('')
   const [monthFilter, setMonthFilter] = useState('')

@@ -123,6 +123,27 @@ function transformBreakage(row) {
   }
 }
 
+// Birth year, memo, employment details and photos are only for the user themselves and admins.
+function publicUser(u) {
+  return {
+    name: u.name, initials: u.initials, role: u.role,
+    branchIds: u.branchIds, reportsTo: u.reportsTo,
+    birthday: u.birthday ? `2000${u.birthday.slice(4)}` : null,
+  }
+}
+
+function subordinatesOf(uid, rows) {
+  const found = new Set()
+  const queue = [uid]
+  while (queue.length) {
+    const cur = queue.shift()
+    rows.forEach((r) => {
+      if (r.reports_to === cur && r.id !== uid && !found.has(r.id)) { found.add(r.id); queue.push(r.id) }
+    })
+  }
+  return [...found]
+}
+
 router.get('/', authenticate, async (req, res) => {
   try {
     const uid   = req.user.userId
@@ -137,20 +158,43 @@ router.get('/', authenticate, async (req, res) => {
           < (NOW()       AT TIME ZONE 'Asia/Singapore')::date
     `)
 
+    // Photos are large, so staff only fetch their own.
+    const usersRes = await pool.query(
+      `SELECT id, name, initials, role, must_set_pw, branch_ids, reports_to, expected_start, expected_end,
+              work_days, memo, birthday, break_allowance_minutes, start_date, uniform_quantity,
+              CASE WHEN $1::boolean OR id = $2 THEN avatar_url END AS avatar_url
+       FROM users ORDER BY created_at`,
+      [isAdmin, uid]
+    )
+    const team = req.user.role === 'team_lead' ? subordinatesOf(uid, usersRes.rows) : []
+    const visible = [uid, ...team]
+
     const [
-      usersRes, branchesRes, templatesRes,
+      branchesRes, templatesRes,
       attendRes, leavesRes, balancesRes,
       schedulesRes, eventsRes, sessionsRes, breakagesRes, leaveTypesRes,
     ] = await Promise.all([
-      pool.query('SELECT * FROM users ORDER BY created_at'),
       pool.query('SELECT * FROM branches ORDER BY name'),
       pool.query('SELECT * FROM shift_templates ORDER BY name'),
       isAdmin
         ? pool.query('SELECT * FROM attendance ORDER BY date DESC, created_at DESC')
         : pool.query('SELECT * FROM attendance WHERE user_id=$1 ORDER BY date DESC, created_at DESC', [uid]),
-      pool.query('SELECT * FROM leaves ORDER BY created_at DESC'),
-      pool.query('SELECT * FROM leave_balances'),
-      pool.query('SELECT * FROM schedules ORDER BY date'),
+      isAdmin
+        ? pool.query('SELECT * FROM leaves ORDER BY created_at DESC')
+        : pool.query(
+            `SELECT id, user_id, type, start_date, end_date, days, status,
+                    CASE WHEN user_id = $1 THEN reason ELSE '' END AS reason,
+                    CASE WHEN user_id = $1 THEN attachment_name ELSE '' END AS attachment_name,
+                    CASE WHEN user_id = $1 THEN attachment_url ELSE '' END AS attachment_url
+             FROM leaves WHERE user_id = ANY($2) ORDER BY created_at DESC`,
+            [uid, visible]
+          ),
+      isAdmin
+        ? pool.query('SELECT * FROM leave_balances')
+        : pool.query('SELECT * FROM leave_balances WHERE user_id=$1', [uid]),
+      isAdmin
+        ? pool.query('SELECT * FROM schedules ORDER BY date')
+        : pool.query('SELECT * FROM schedules WHERE user_id = ANY($1) ORDER BY date', [visible]),
       pool.query('SELECT * FROM calendar_events ORDER BY date'),
       pool.query('SELECT * FROM active_sessions'),
       isAdmin
@@ -161,7 +205,10 @@ router.get('/', authenticate, async (req, res) => {
 
     // Build users map
     const users = {}
-    usersRes.rows.forEach((row) => { users[row.id] = transformUser(row) })
+    usersRes.rows.forEach((row) => {
+      const user = transformUser(row)
+      users[row.id] = isAdmin || row.id === uid ? user : publicUser(user)
+    })
 
     const attendMap    = groupByUser(attendRes.rows,    transformAttendance)
     const leavesMap    = groupByUser(leavesRes.rows,    transformLeave)

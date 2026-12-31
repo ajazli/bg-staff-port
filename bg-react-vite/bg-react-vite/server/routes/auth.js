@@ -40,10 +40,10 @@ router.post('/setup-password', async (req, res) => {
     }
     const hash = await bcrypt.hash(password, 10)
     const { rows } = await pool.query(
-      'UPDATE users SET password_hash = $1, must_set_pw = false WHERE id = $2 RETURNING *',
+      'UPDATE users SET password_hash = $1, must_set_pw = false WHERE id = $2 AND must_set_pw = true RETURNING *',
       [hash, userId]
     )
-    if (!rows[0]) return res.status(404).json({ error: 'User not found' })
+    if (!rows[0]) return res.status(403).json({ error: 'This account already has a password. Ask your manager to reset it.' })
 
     const token = jwt.sign(
       { userId: rows[0].id, role: rows[0].role },
