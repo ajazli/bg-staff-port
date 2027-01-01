@@ -184,6 +184,25 @@ test('days from last year count on top of this year', async () => {
   assert.equal((await set('name', 1)).status, 400)
 })
 
+test('taken counts only the year the leave falls in', async () => {
+  const type = 'Hospitalization Leave'
+  const year = Number(today.slice(0, 4))
+  await db.query(`DELETE FROM leave_balances WHERE user_id='bob' AND leave_type=$1`, [type])
+  await db.query(`INSERT INTO leave_balances (user_id, leave_type, total, used) VALUES ('bob',$1,5,9)`, [type])
+  const add = (start, end, days) => db.query(`INSERT INTO leaves (user_id,type,start_date,end_date,days,status) VALUES ('bob',$1,$2,$3,$4,'approved')`, [type, start, end, days])
+  const seen = async () => (await call('GET', '/app-data', null, t.bob)).body.balances.bob[type]
+  const ask = (start, end) => call('POST', '/leaves', { type, start, end }, t.bob)
+  await add(`${year - 1}-06-01`, `${year - 1}-06-04`, 4)
+  assert.equal((await seen()).used, 0, 'last year is not counted')
+  await add(`${year - 1}-12-30`, `${year}-01-02`, 4)
+  assert.equal((await seen()).used, 2, 'leave over New Year counts only this year')
+  assert.match((await ask(`${year}-11-01`, `${year}-11-04`)).body.error, /only have 3 remaining/)
+  assert.ok((await ask(`${year}-11-01`, `${year}-11-03`)).status < 300)
+  assert.ok((await ask(`${year + 1}-02-01`, `${year + 1}-02-05`)).status < 300, 'next year starts fresh')
+  assert.equal((await ask('soon', 'later')).status, 400)
+  await db.query(`DELETE FROM leaves WHERE user_id='bob' AND type=$1`, [type])
+})
+
 test('corrections keep the original and handle holidays', async () => {
   const day = '2026-12-25'
   const fix = (body, token = t.admin) => call('PUT', `/attendance/carol/${day}`, body, token)

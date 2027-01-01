@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { CREWS } from '../../crew'
-import { compressImage, daysLeft } from '../../utils'
+import { compressImage, daysLeft, todayStr } from '../../utils'
 import Badge from '../Badge'
 import Corrections, { PinModal } from './Corrections'
 
@@ -191,7 +191,7 @@ export default function Person({ uid, db, helpers, leaveTypes, saveStaff, setBal
               </tbody>
             </table>
             {types.length > MAIN_LEAVE.length && <button type="button" className="link-btn" onClick={() => setAllLeave(!allLeave)}>{allLeave ? 'Show fewer' : `Show ${types.length - shownTypes.length} more leave types`}</button>}
-            <p className="hint">Left = from last year + this year − taken. Taken is approved leave.</p>
+            <p className="hint">Left = from last year + this year − taken. Taken is approved leave in {todayStr().slice(0, 4)}.</p>
           </div>
           <More title="Hours and break">
             <div className="two-col-form">

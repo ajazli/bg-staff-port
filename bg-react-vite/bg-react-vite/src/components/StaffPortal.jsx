@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { compressImage, daysLeft, todayStr } from '../utils'
+import { checkRequest } from '../../server/days.js'
 import { dateRange, holidayName } from '../attendance'
 import AppShell from './AppShell'
 import Badge from './Badge'
@@ -356,12 +357,14 @@ function LeaveApplyTab({ userId, db, helpers, onSubmitLeave, leaveTypes }) {
   const leaveType     = leaveTypes.find((t) => t.id === form.type)
   const needsFile     = leaveType?.requiresFile || false
   const selectedBal   = leaveType ? (balances[leaveType.id] || { total: 0, used: 0 }) : null
-  const selectedRem   = daysLeft(selectedBal)
-  const hasBalance    = selectedRem > 0
   const requestedDays = form.start && form.end && form.end >= form.start
     ? Math.round((new Date(form.end) - new Date(form.start)) / 86400000) + 1
     : 0
-  const overBalance   = requestedDays > 0 && requestedDays > selectedRem
+  // Leave next year counts against next year
+  const check         = requestedDays > 0 ? checkRequest(selectedBal, db.leaves[userId], form.type, form.start, form.end) : null
+  const selectedRem   = check ? check.left : daysLeft(selectedBal)
+  const hasBalance    = selectedRem > 0
+  const overBalance   = !!check && check.after < 0
 
   const handleFile = (e) => {
     const file = e.target.files?.[0]
@@ -433,7 +436,7 @@ function LeaveApplyTab({ userId, db, helpers, onSubmitLeave, leaveTypes }) {
             {requestedDays} day{requestedDays !== 1 ? 's' : ''} requested
             {overBalance
               ? ` — exceeds your ${selectedRem} remaining day${selectedRem !== 1 ? 's' : ''}`
-              : ` — ${selectedRem - requestedDays} day${selectedRem - requestedDays !== 1 ? 's' : ''} will remain`}
+              : ` — ${check.after} day${check.after !== 1 ? 's' : ''} will remain`}
           </div>
         )}
 

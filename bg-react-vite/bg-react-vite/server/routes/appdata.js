@@ -4,6 +4,7 @@ import { isFirstClockIn } from '../clock.js'
 import { pool } from '../db.js'
 import { authenticate } from '../middleware/auth.js'
 import { fileUrl } from '../files.js'
+import { takenIn } from '../days.js'
 import { dateStr, sgNow } from '../time.js'
 
 // The name of the built app file, so an open page can tell when a newer version is live.
@@ -263,11 +264,13 @@ router.get('/', authenticate, async (req, res) => {
       if (!breakagesMap[uid]) breakagesMap[uid] = []
     })
 
+    // "used" is approved leave dated this year, worked out from the leave itself.
+    const year = Number(sgNow().date.slice(0, 4))
     // Build balances: { userId: { leaveType: { total, used, carried } } }
     const balances = {}
     balancesRes.rows.forEach((row) => {
       if (!balances[row.user_id]) balances[row.user_id] = {}
-      balances[row.user_id][row.leave_type] = { total: row.total, used: row.used, carried: row.carried }
+      balances[row.user_id][row.leave_type] = { total: row.total, used: takenIn(leavesMap[row.user_id], row.leave_type, year), carried: row.carried }
     })
 
     // Active sessions: { userId: { startedAt, branchId, branchName, locOk, onBreak, breakStartedAt, totalBreakMinutes } }

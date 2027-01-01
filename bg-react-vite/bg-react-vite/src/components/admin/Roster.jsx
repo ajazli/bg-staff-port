@@ -126,7 +126,7 @@ export function UsualWeek({ db, helpers, saveUsualWeek }) {
                   const s = week(uid).find((d) => d.weekday === v)
                   return (
                     <td key={v}><button type="button" className={`roster-btn${s ? '' : ' empty'}`} aria-label={`${u.name}, every ${l}`} onClick={() => paint(uid, v)}>
-                      {s ? <ShiftCell s={s} helpers={helpers} /> : '+'}
+                      {s ? <ShiftCell s={s} helpers={helpers} /> : 'Off'}
                     </button></td>
                   )
                 })}
@@ -156,6 +156,13 @@ export function WeekGrid({ db, helpers, assignShift, deleteShift }) {
   const [editing, setEditing] = useState(null)
   const today = todayStr()
   const dates = useMemo(() => WEEK.map((_, i) => shiftDate(monday, i)), [monday])
+  // No shift tomorrow, and nothing says they're off: no usual week, or it's one of their usual days.
+  const tomorrow = shiftDate(today, 1)
+  const weekday = new Date(`${tomorrow}T00:00:00Z`).getUTCDay()
+  const unsure = staffOf(db).filter(([uid]) => {
+    const usual = db.usualWeeks?.[uid] || []
+    return !shiftOn(db, uid, tomorrow) && !leaveOn(db, uid, tomorrow) && (!usual.length || usual.some((d) => d.weekday === weekday))
+  })
   const staff = staffOf(db).filter(([uid, u]) => !branch || (u.branchIds || []).includes(branch) || dates.some((d) => shiftOn(db, uid, d)?.branchId === branch))
   return (
     <>
@@ -165,6 +172,7 @@ export function WeekGrid({ db, helpers, assignShift, deleteShift }) {
         <button type="button" className="pill" onClick={() => setMonday(shiftDate(monday, 7))}>Later ›</button>
         <BranchPick db={db} value={branch} onChange={setBranch} all />
       </div>
+      {unsure.length > 0 && <div className="warn-box">No shift tomorrow, {shortDay(tomorrow)}: {unsure.map(([, u]) => u.name).join(', ')}. Anyone working needs a shift to clock in.</div>}
       <div className="table-card roster-wrap">
         <table className="roster">
           <thead><tr><th>Staff</th>{dates.map((d) => <th key={d} className={d === today ? 'is-today' : ''}>{shortDay(d)}{holidayName(d) && <small> PH</small>}</th>)}</tr></thead>
@@ -177,7 +185,7 @@ export function WeekGrid({ db, helpers, assignShift, deleteShift }) {
                   const leave = leaveOn(db, uid, d)
                   return (
                     <td key={d}><button type="button" className={`roster-btn${s ? '' : ' empty'}`} aria-label={`${u.name}, ${shortDay(d)}`} onClick={() => setEditing({ uid, date: d, shift: s })}>
-                      {s ? <ShiftCell s={s} helpers={helpers} extra={(leave || s.source === 'swap') && <em>{leave ? 'On leave' : 'Swapped'}</em>} /> : leave ? <em>Leave</em> : '+'}
+                      {s ? <ShiftCell s={s} helpers={helpers} extra={(leave || s.source === 'swap') && <em>{leave ? 'On leave' : 'Swapped'}</em>} /> : leave ? <em>Leave</em> : 'Off'}
                     </button></td>
                   )
                 })}
@@ -186,7 +194,7 @@ export function WeekGrid({ db, helpers, assignShift, deleteShift }) {
           </tbody>
         </table>
       </div>
-      <p className="hint">Click any day to add, change or remove a shift for that day only.</p>
+      <p className="hint">Days without a shift show as Off. Click any day to add, change or remove a shift for that day only.</p>
       {editing && <DayModal key={`${editing.uid}${editing.date}`} {...editing} db={db} helpers={helpers} assignShift={assignShift} deleteShift={deleteShift} onClose={() => setEditing(null)} />}
     </>
   )

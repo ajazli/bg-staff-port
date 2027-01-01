@@ -1,6 +1,8 @@
 import { Router } from 'express'
 import { pool, transaction } from '../db.js'
 import { authenticate, requireAdmin } from '../middleware/auth.js'
+import { checkRequest } from '../days.js'
+import { isDate } from '../time.js'
 import { BadFile, fileUrl, removeFiles, storeUpload } from '../files.js'
 
 const router = Router()
@@ -11,23 +13,28 @@ router.post('/', async (req, res) => {
     const uid = req.user.userId
     const { type, start, end, reason = '—', attachmentName = '', attachmentUrl = '' } = req.body
     if (!type || !start || !end) return res.status(400).json({ error: 'Type, start and end required' })
+    if (!isDate(start) || !isDate(end)) return res.status(400).json({ error: 'Start and end must be dates' })
     const days = Math.round((new Date(end) - new Date(start)) / 86400000) + 1
     if (days < 1) return res.status(400).json({ error: 'End date must be on or after start date' })
 
     // Enforce balance — prevent negative leave
     const { rows: balRows } = await pool.query(
-      'SELECT total, used, carried FROM leave_balances WHERE user_id=$1 AND leave_type=$2',
+      'SELECT total, carried FROM leave_balances WHERE user_id=$1 AND leave_type=$2',
       [uid, type]
     )
     const bal = balRows[0]
     if (bal) {
-      const remaining = Math.round((bal.carried + bal.total - bal.used) * 100) / 100
+      const { rows: taken } = await pool.query(
+        `SELECT type, status, start_date::text AS start, end_date::text AS "end" FROM leaves
+         WHERE user_id=$1 AND type=$2 AND status='approved'`, [uid, type]
+      )
+      const { left: remaining, asked } = checkRequest(bal, taken, type, start, end)
       if (remaining <= 0) {
         return res.status(400).json({ error: `You have no remaining ${type} balance.` })
       }
-      if (days > remaining) {
+      if (asked > remaining) {
         return res.status(400).json({
-          error: `Not enough balance. You requested ${days} day${days !== 1 ? 's' : ''} but only have ${remaining} remaining.`,
+          error: `Not enough balance. You requested ${asked} day${asked !== 1 ? 's' : ''} but only have ${remaining} remaining.`,
         })
       }
     }
@@ -81,7 +88,7 @@ router.put('/:id/status', requireAdmin, async (req, res) => {
       const prevStatus = locked.status
       await client.query('UPDATE leaves SET status=$1 WHERE id=$2', [status, leave.id])
 
-      // Adjust leave balance
+      // Keeps the all-time count. What people see is worked out per year (see days.js).
       const bal = await client.query(
         'SELECT * FROM leave_balances WHERE user_id=$1 AND leave_type=$2',
         [leave.user_id, leave.type]

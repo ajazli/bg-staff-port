@@ -1,3 +1,4 @@
+import { checkRequest } from '../../../server/days.js'
 import { useEffect, useState } from 'react'
 import { dateRange, dayMonth, shortDay } from '../../attendance'
 import { todayStr } from '../../utils'
@@ -41,12 +42,12 @@ export default function Requests({ db, helpers, actLeave, answerSwap, swapsSeen 
       {shown.length === 0 && <div className="panel empty-cell">{filter === 'pending' ? 'No leave waiting for you' : 'No leave here'}</div>}
       {shown.slice(0, 100).map((l) => {
         const info = l.status === 'pending' ? clash(db, helpers, l) : null
-        const left = helpers.getBalanceRemaining(l.uid, l.type)
+        const after = checkRequest(db.balances[l.uid]?.[l.type], db.leaves[l.uid], l.type, l.start, l.end).after
         return (
           <div key={l.id} className="panel">
             <div className="req-head">
               <div className="grow"><strong>{db.users[l.uid]?.name}</strong>
-                <small>{l.type} · {dateRange(l.start, l.end)} {l.end.slice(0, 4)} · {l.days} day{l.days > 1 ? 's' : ''}{l.status === 'pending' ? ` · ${left - l.days} will remain` : ''}</small></div>
+                <small>{l.type} · {dateRange(l.start, l.end)} {l.end.slice(0, 4)} · {l.days} day{l.days > 1 ? 's' : ''}{l.status === 'pending' ? ` · ${after} will remain` : ''}</small></div>
               <Badge tone={TONE[l.status]}>{l.status === 'pending' ? 'Waiting' : helpers.cap(l.status)}</Badge>
             </div>
             {l.reason && l.reason !== '—' && <p className="req-reason">{l.reason}</p>}
