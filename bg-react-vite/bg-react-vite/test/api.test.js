@@ -153,6 +153,19 @@ test('first clock-in without a shift adds one, other checks still apply', async 
   await db.query(`DELETE FROM schedules WHERE user_id='bob' AND date=$1`, [today])
 })
 
+test('leave balances can be part days', async () => {
+  const bal = async () => (await q(`SELECT total, used FROM leave_balances WHERE user_id='bob' AND leave_type='PH Off-in-Lieu'`))[0]
+  const before = await bal()
+  const set = (value) => call('PUT', '/users/bob/balance', { leaveType: 'PH Off-in-Lieu', field: 'total', value }, t.admin)
+  assert.equal((await set(9.5)).status, 200)
+  assert.equal((await bal()).total, 9.5)
+  assert.equal((await set('abc')).status, 400)
+  const start = addDays(today, 40)
+  assert.equal((await call('POST', '/leaves', { type: 'PH Off-in-Lieu', start, end: addDays(start, 9) }, t.bob)).status, 400, '10 days is more than 9.5')
+  await set(before.total)
+  assert.equal((await bal()).total, before.total)
+})
+
 test('corrections keep the original and handle holidays', async () => {
   const day = '2026-12-25'
   const fix = (body, token = t.admin) => call('PUT', `/attendance/carol/${day}`, body, token)

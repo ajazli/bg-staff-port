@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { pool, transaction } from '../db.js'
 import { authenticate, requireAdmin } from '../middleware/auth.js'
+import { cleanDays } from '../days.js'
 
 const router = Router()
 router.use(authenticate)
@@ -24,14 +25,14 @@ router.post('/', requireAdmin, async (req, res) => {
       const { rows } = await client.query(
         `INSERT INTO leave_types (id, name, color, default_days, requires_file, sort_order)
          VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-        [id, id, color, Number(defaultDays), requiresFile, ord[0].next]
+        [id, id, color, cleanDays(defaultDays) ?? 0, requiresFile, ord[0].next]
       )
       // Seed a balance entry for every existing user so the new type appears immediately
       const { rows: users } = await client.query('SELECT id FROM users')
       for (const user of users) {
         await client.query(
           `INSERT INTO leave_balances (user_id, leave_type, total, used) VALUES ($1,$2,$3,0) ON CONFLICT DO NOTHING`,
-          [user.id, id, Number(defaultDays)]
+          [user.id, id, cleanDays(defaultDays) ?? 0]
         )
       }
       return rows[0]
@@ -50,7 +51,7 @@ router.put('/:id', requireAdmin, async (req, res) => {
     const sets = []; const vals = []; let n = 1
     const add = (col, v) => { sets.push(`${col}=$${n++}`); vals.push(v) }
     if (color        !== undefined) add('color', color)
-    if (defaultDays  !== undefined) add('default_days', Number(defaultDays))
+    if (defaultDays  !== undefined) add('default_days', cleanDays(defaultDays) ?? 0)
     if (requiresFile !== undefined) add('requires_file', requiresFile)
     if (!sets.length) return res.status(400).json({ error: 'Nothing to update' })
     vals.push(req.params.id)

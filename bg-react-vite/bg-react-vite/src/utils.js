@@ -60,3 +60,6 @@ export function compressImage(file, maxWidth = 1200, quality = 0.80) {
     img.src = objectUrl
   })
 }
+
+// Leave days left. Rounded because days can be part days.
+export const daysLeft = (bal) => Math.round(((bal?.total || 0) - (bal?.used || 0)) * 100) / 100

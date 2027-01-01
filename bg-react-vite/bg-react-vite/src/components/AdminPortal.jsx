@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { compressImage, localDateToStr, timeStrToMinutes, todayStr } from '../utils'
+import { compressImage, daysLeft, localDateToStr, timeStrToMinutes, todayStr } from '../utils'
 import { sgTime } from '../attendance'
 import { CREWS, byCrew } from '../crew'
 import CrewRows from './admin/CrewRows'
@@ -454,7 +454,7 @@ function StaffProfileView({ uid, db, helpers, leaveTypes, saveStaff, resetPasswo
           return (
             <div key={lt.id} className="balance-card" style={{ borderTop: `3px solid ${lt.color}` }}>
               <div className="balance-title" style={{ color: lt.color }}>{lt.label || lt.name}</div>
-              <div className="balance-value" style={{ color: lt.color }}>{bal.total - bal.used}</div>
+              <div className="balance-value" style={{ color: lt.color }}>{daysLeft(bal)}</div>
               <div className="balance-sub">{bal.used} used of {bal.total}</div>
             </div>
           )
@@ -677,8 +677,9 @@ function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, s
               <th>Name</th><th>Username</th><th>Role</th><th>Crew</th><th>Branches</th>
               <th>Start</th><th>End</th><th>Work days</th>
               {leaveTypes.map((lt) => (
-                <th key={lt.id} title={lt.name}>{lt.name.split(' ')[0]}</th>
+                <th key={lt.id} title={`${lt.name}: total days given, before any are used`}>{lt.name.split(' ')[0]} total</th>
               ))}
+              <th title="Total minus approved leave taken">Leave left</th>
               <th title="Company uniform taken by staff">Uniform</th>
               <th title="Break allowance in minutes (0 = no limit)">Break (min)</th>
               <th title="Employment start date">Start date</th>
@@ -686,7 +687,7 @@ function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, s
             </tr>
           </thead>
           <tbody>
-            <CrewRows staff={nonAdminUsers} columns={12 + leaveTypes.length}>{([uid]) => {
+            <CrewRows staff={nonAdminUsers} columns={13 + leaveTypes.length}>{([uid]) => {
               const edit  = getEdit(uid)
               const dirty = !!rowEdits[uid]
               return (
@@ -738,11 +739,18 @@ function StaffPanel({ db, helpers, leaveTypes, addUser, saveStaff, deleteUser, s
                   </td>
                   {leaveTypes.map((lt) => (
                     <td key={lt.id}>
-                      <input type="number" className="si-num" min={0}
+                      <input type="number" className="si-num" min={0} step={0.5} aria-label={`${lt.name} total`}
                         value={edit[`bal_${lt.id}`] ?? 0}
                         onChange={(e) => setField(uid, `bal_${lt.id}`, Number(e.target.value))} />
                     </td>
                   ))}
+                  <td className="leave-left">
+                    {[['AL', 'Annual Leave'], ['PH', 'PH Off-in-Lieu']].filter(([, id]) => leaveTypes.some((lt) => lt.id === id)).map(([short, id]) => {
+                      const used = db.balances[uid]?.[id]?.used || 0
+                      const left = daysLeft({ total: edit[`bal_${id}`], used })
+                      return <div key={id} title={`${id}: ${used} used`}>{short} <strong className={left < 0 ? 'c-bad' : ''}>{left}</strong></div>
+                    })}
+                  </td>
                   <td>
                     <span style={{ fontSize: 12, fontWeight: 600, color: (db.users[uid]?.uniformQuantity > 0) ? 'var(--danger)' : 'var(--muted)' }}>
                       {db.users[uid]?.uniformQuantity > 0 ? `${db.users[uid].uniformQuantity} taken` : '—'}
@@ -1397,7 +1405,7 @@ function LeaveTypesPanel({ db, addLeaveType, saveLeaveType, deleteLeaveType }) {
       {modal === 'new' && (
         <Modal title="New leave type" onClose={() => setModal(null)}>
           <label className="field"><span>Name</span><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Emergency Leave" autoFocus /></label>
-          <label className="field"><span>Default days (0 = unlimited/unpaid)</span><input type="number" min={0} value={form.defaultDays} onChange={(e) => setForm({ ...form, defaultDays: Number(e.target.value) })} /></label>
+          <label className="field"><span>Default days (0 = unlimited/unpaid)</span><input type="number" min={0} step={0.5} value={form.defaultDays} onChange={(e) => setForm({ ...form, defaultDays: Number(e.target.value) })} /></label>
           <div className="field"><span>Colour</span><ColorPicker value={form.color} onChange={(c) => setForm({ ...form, color: c })} /></div>
           <label className="check-chip" style={{ marginBottom: 14 }}>
             <input type="checkbox" checked={form.requiresFile} onChange={(e) => setForm({ ...form, requiresFile: e.target.checked })} />
@@ -1410,7 +1418,7 @@ function LeaveTypesPanel({ db, addLeaveType, saveLeaveType, deleteLeaveType }) {
 
       {modal && modal !== 'new' && editForm && (
         <Modal title={`Edit — ${editForm.name}`} onClose={() => setModal(null)}>
-          <label className="field"><span>Default days</span><input type="number" min={0} value={editForm.defaultDays} onChange={(e) => setEditForm({ ...editForm, defaultDays: Number(e.target.value) })} /></label>
+          <label className="field"><span>Default days</span><input type="number" min={0} step={0.5} value={editForm.defaultDays} onChange={(e) => setEditForm({ ...editForm, defaultDays: Number(e.target.value) })} /></label>
           <div className="field"><span>Colour</span><ColorPicker value={editForm.color} onChange={(c) => setEditForm({ ...editForm, color: c })} /></div>
           <label className="check-chip" style={{ marginBottom: 14 }}>
             <input type="checkbox" checked={editForm.requiresFile} onChange={(e) => setEditForm({ ...editForm, requiresFile: e.target.checked })} />

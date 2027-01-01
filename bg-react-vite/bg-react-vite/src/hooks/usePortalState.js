@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LEAVE_TYPES, WORKDAY_OPTIONS } from '../data/mockData'
-import { todayStr } from '../utils'
+import { daysLeft, todayStr } from '../utils'
 import { api, clearToken, getToken, setToken, writeCount, writePending } from '../api'
 
 const NO_SESSION = { active: false, startedAt: null, branchId: '', branchName: '', locOk: false, onBreak: false, breakStartedAt: null, totalBreakMinutes: 0, roleOfDay: '' }
@@ -109,7 +109,7 @@ export function usePortalState() {
       getUserBranches:  (uid) => (db.users[uid]?.branchIds || []).map((id) => db.branches.find((b) => b.id === id)).filter(Boolean),
       getBalanceRemaining: (uid, col) => {
         const bal = db.balances[uid]?.[col] || { total: 0, used: 0 }
-        return bal.total - bal.used
+        return daysLeft(bal)
       },
       getTimingBadges: (record) => {
         const badges = []

@@ -5,6 +5,7 @@ import { pool, transaction } from '../db.js'
 import { authenticate, requireAdmin } from '../middleware/auth.js'
 import { forgetUser } from '../session.js'
 import { BadFile, removeFiles, storeUpload } from '../files.js'
+import { cleanDays } from '../days.js'
 
 const router = Router()
 
@@ -179,11 +180,13 @@ router.put('/:id/balance', requireAdmin, async (req, res) => {
   try {
     const { leaveType, field, value } = req.body
     if (field !== 'total' && field !== 'used') return res.status(400).json({ error: 'Field must be total or used' })
+    const days = cleanDays(value)
+    if (days === null) return res.status(400).json({ error: 'Leave days must be a number, such as 9.5.' })
     const col = field === 'total' ? 'total' : 'used'
     await pool.query(
       `INSERT INTO leave_balances (user_id, leave_type, total, used) VALUES ($1,$2,$3,0)
        ON CONFLICT (user_id, leave_type) DO UPDATE SET ${col} = $4`,
-      [req.params.id, leaveType, field === 'total' ? Math.max(0, Number(value)) : 0, Math.max(0, Number(value))]
+      [req.params.id, leaveType, field === 'total' ? days : 0, days]
     )
     res.json({ ok: true })
   } catch (err) {

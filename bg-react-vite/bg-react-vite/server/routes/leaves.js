@@ -21,7 +21,7 @@ router.post('/', async (req, res) => {
     )
     const bal = balRows[0]
     if (bal) {
-      const remaining = bal.total - bal.used
+      const remaining = Math.round((bal.total - bal.used) * 100) / 100
       if (remaining <= 0) {
         return res.status(400).json({ error: `You have no remaining ${type} balance.` })
       }

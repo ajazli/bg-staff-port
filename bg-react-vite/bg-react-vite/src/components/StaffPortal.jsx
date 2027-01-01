@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { compressImage, todayStr } from '../utils'
+import { compressImage, daysLeft, todayStr } from '../utils'
 import { dateRange, holidayName } from '../attendance'
 import AppShell from './AppShell'
 import Badge from './Badge'
@@ -330,7 +330,7 @@ function LeaveApplyTab({ userId, db, helpers, onSubmitLeave, leaveTypes }) {
 
   const getRemaining = (lt) => {
     const bal = balances[lt.id] || { total: 0, used: 0 }
-    return bal.total - bal.used
+    return daysLeft(bal)
   }
 
   // Default to the first type that has days remaining, or just the first type
@@ -356,7 +356,7 @@ function LeaveApplyTab({ userId, db, helpers, onSubmitLeave, leaveTypes }) {
   const leaveType     = leaveTypes.find((t) => t.id === form.type)
   const needsFile     = leaveType?.requiresFile || false
   const selectedBal   = leaveType ? (balances[leaveType.id] || { total: 0, used: 0 }) : null
-  const selectedRem   = selectedBal ? selectedBal.total - selectedBal.used : 0
+  const selectedRem   = daysLeft(selectedBal)
   const hasBalance    = selectedRem > 0
   const requestedDays = form.start && form.end && form.end >= form.start
     ? Math.round((new Date(form.end) - new Date(form.start)) / 86400000) + 1

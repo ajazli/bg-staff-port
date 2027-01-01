@@ -184,6 +184,14 @@ async function migrateTables(client) {
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS setup_pin_hash VARCHAR(100)`,
     // 'kitchen', 'service' or '' (not set)
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS crew VARCHAR(10) NOT NULL DEFAULT ''`,
+    // Leave can be held in part days, such as 9.5.
+    `DO $$ BEGIN
+       IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()
+                  AND table_name = 'leave_balances' AND column_name = 'total' AND data_type = 'integer') THEN
+         ALTER TABLE leave_balances ALTER COLUMN total TYPE DOUBLE PRECISION, ALTER COLUMN used TYPE DOUBLE PRECISION;
+         ALTER TABLE leave_types ALTER COLUMN default_days TYPE DOUBLE PRECISION;
+       END IF;
+     END $$`,
     `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS corrected BOOLEAN NOT NULL DEFAULT FALSE`,
     // Where a shift came from: 'manual', 'usual' (the repeating week) or 'swap'.
     `ALTER TABLE schedules ADD COLUMN IF NOT EXISTS source VARCHAR(10) NOT NULL DEFAULT 'manual'`,
