@@ -179,14 +179,13 @@ router.post('/:id/setup-pin', requireAdmin, async (req, res) => {
 router.put('/:id/balance', requireAdmin, async (req, res) => {
   try {
     const { leaveType, field, value } = req.body
-    if (field !== 'total' && field !== 'used') return res.status(400).json({ error: 'Field must be total or used' })
+    if (!['total', 'used', 'carried'].includes(field)) return res.status(400).json({ error: 'Field must be total, used or carried' })
     const days = cleanDays(value)
     if (days === null) return res.status(400).json({ error: 'Leave days must be a number, such as 9.5.' })
-    const col = field === 'total' ? 'total' : 'used'
     await pool.query(
-      `INSERT INTO leave_balances (user_id, leave_type, total, used) VALUES ($1,$2,$3,0)
-       ON CONFLICT (user_id, leave_type) DO UPDATE SET ${col} = $4`,
-      [req.params.id, leaveType, field === 'total' ? days : 0, days]
+      `INSERT INTO leave_balances (user_id, leave_type, ${field}) VALUES ($1,$2,$3)
+       ON CONFLICT (user_id, leave_type) DO UPDATE SET ${field} = $3`,
+      [req.params.id, leaveType, days]
     )
     res.json({ ok: true })
   } catch (err) {

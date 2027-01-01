@@ -16,12 +16,12 @@ router.post('/', async (req, res) => {
 
     // Enforce balance — prevent negative leave
     const { rows: balRows } = await pool.query(
-      'SELECT total, used FROM leave_balances WHERE user_id=$1 AND leave_type=$2',
+      'SELECT total, used, carried FROM leave_balances WHERE user_id=$1 AND leave_type=$2',
       [uid, type]
     )
     const bal = balRows[0]
     if (bal) {
-      const remaining = Math.round((bal.total - bal.used) * 100) / 100
+      const remaining = Math.round((bal.carried + bal.total - bal.used) * 100) / 100
       if (remaining <= 0) {
         return res.status(400).json({ error: `You have no remaining ${type} balance.` })
       }

@@ -537,7 +537,7 @@ button.mc-day { border-color: var(--border); background: #fff; color: var(--char
 .field-error { display: block; font-style: normal; font-size: 13px; color: var(--danger); }
 .leave-table { width: 100%; min-width: 0; margin-bottom: 8px; }
 .leave-table th, .leave-table td { padding: 8px 6px; }
-.leave-table input { width: 76px; padding: 8px; border: 1px solid var(--border-strong); border-radius: 9px; font: inherit; text-align: right; }
+.leave-table input { width: 68px; padding: 8px 6px; border: 1px solid var(--border-strong); border-radius: 9px; font: inherit; text-align: right; }
 .leave-table [aria-invalid=true] { border-color: var(--danger); }
 .more-panel summary { cursor: pointer; font-weight: 600; }
 .more-panel[open] summary { margin-bottom: 14px; }

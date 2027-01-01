@@ -404,7 +404,7 @@ function LeaveApplyTab({ userId, db, helpers, onSubmitLeave, leaveTypes }) {
             onClick={() => setForm((f) => ({ ...f, type: t.id, attachment: null }))}>
             <b className={getRemaining(t) <= 0 ? 'c-bad' : ''}>{getRemaining(t)}</b>
             <span>{t.id === 'PH Off-in-Lieu' ? 'PH in lieu' : (t.name || t.label).replace(' Leave', '')}</span>
-            <small>{(balances[t.id] || { used: 0 }).used} of {(balances[t.id] || { total: 0 }).total} used</small>
+            <small>{(balances[t.id] || { used: 0 }).used} of {(balances[t.id]?.total || 0) + (balances[t.id]?.carried || 0)} used</small>
           </button>
         ))}
       </div>

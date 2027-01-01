@@ -192,6 +192,8 @@ async function migrateTables(client) {
          ALTER TABLE leave_types ALTER COLUMN default_days TYPE DOUBLE PRECISION;
        END IF;
      END $$`,
+    // Days left over from last year, typed in by the admin. Added on top of total.
+    `ALTER TABLE leave_balances ADD COLUMN IF NOT EXISTS carried DOUBLE PRECISION NOT NULL DEFAULT 0`,
     `ALTER TABLE attendance ADD COLUMN IF NOT EXISTS corrected BOOLEAN NOT NULL DEFAULT FALSE`,
     // Where a shift came from: 'manual', 'usual' (the repeating week) or 'swap'.
     `ALTER TABLE schedules ADD COLUMN IF NOT EXISTS source VARCHAR(10) NOT NULL DEFAULT 'manual'`,

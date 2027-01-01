@@ -263,11 +263,11 @@ router.get('/', authenticate, async (req, res) => {
       if (!breakagesMap[uid]) breakagesMap[uid] = []
     })
 
-    // Build balances: { userId: { leaveType: { total, used } } }
+    // Build balances: { userId: { leaveType: { total, used, carried } } }
     const balances = {}
     balancesRes.rows.forEach((row) => {
       if (!balances[row.user_id]) balances[row.user_id] = {}
-      balances[row.user_id][row.leave_type] = { total: row.total, used: row.used }
+      balances[row.user_id][row.leave_type] = { total: row.total, used: row.used, carried: row.carried }
     })
 
     // Active sessions: { userId: { startedAt, branchId, branchName, locOk, onBreak, breakStartedAt, totalBreakMinutes } }

@@ -6,6 +6,10 @@ import Corrections, { PinModal } from './Corrections'
 
 const DAYS = [[1, 'M'], [2, 'Tu'], [3, 'W'], [4, 'Th'], [5, 'F'], [6, 'Sa'], [0, 'Su']]
 const MAIN_LEAVE = ['Annual Leave', 'PH Off-in-Lieu', 'Sick Leave']
+// Leave that can have days left over from last year
+const CARRIES = ['Annual Leave', 'PH Off-in-Lieu']
+// Draft keys for leave look like 'total:Annual Leave' and 'carried:Annual Leave'
+const isLeave = (key) => /^(total|carried):/.test(key)
 const MAX_PHOTO = 5 * 1024 * 1024
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
@@ -39,11 +43,14 @@ export default function Person({ uid, db, helpers, leaveTypes, saveStaff, setBal
     reportsTo: u.reportsTo || '', expectedStart: u.expectedStart || '', expectedEnd: u.expectedEnd || '',
     breakAllowanceMinutes: u.breakAllowanceMinutes || 0, startDate: u.startDate || '', birthday: u.birthday || '',
     avatarUrl: u.avatarUrl || '', memo: u.memo || '',
-    ...Object.fromEntries(types.map((t) => [`leave:${t.id}`, db.balances[uid]?.[t.id]?.total ?? t.defaultDays ?? 0])),
+    ...Object.fromEntries(types.flatMap((t) => [
+      [`total:${t.id}`, db.balances[uid]?.[t.id]?.total ?? t.defaultDays ?? 0],
+      [`carried:${t.id}`, db.balances[uid]?.[t.id]?.carried ?? 0],
+    ])),
   }
   const value = { ...saved, ...draft }
   const set = (key, next) => {
-    setStatus(''); setErrors((prev) => ({ ...prev, [key]: undefined, save: undefined }))
+    setStatus(''); setErrors((prev) => ({ ...prev, [key]: undefined, save: undefined, ...(isLeave(key) && { [key.replace(/^\w+:/, 'leave:')]: undefined }) }))
     setDraft(({ [key]: _, ...rest }) => (same(next, saved[key]) ? rest : { ...rest, [key]: next }))
   }
   // Keeps the saved order, so switching something off and on again isn't a change.
@@ -53,6 +60,10 @@ export default function Person({ uid, db, helpers, leaveTypes, saveStaff, setBal
     set(key, next.sort((a, b) => place(a) - place(b)))
   }
   const field = (key) => ({ value: value[key], onChange: (e) => set(key, e.target.value) })
+  const daysBox = (key, label) => (
+    <input type="number" min={0} step={0.5} inputMode="decimal" aria-label={label} aria-invalid={!!errors[key]} value={value[key]}
+      onChange={(e) => set(key, e.target.value === '' ? '' : Number(e.target.value))} />
+  )
   const pills = (options, isOn, onPick) => (
     <div className="pill-row">{options.map(([id, label]) => <button key={id} type="button" className={`pill${isOn(id) ? ' active' : ''}`} aria-pressed={isOn(id)} onClick={() => onPick(id)}>{label}</button>)}</div>
   )
@@ -60,9 +71,12 @@ export default function Person({ uid, db, helpers, leaveTypes, saveStaff, setBal
   const save = async () => {
     const wrong = {}
     if (!value.name.trim()) wrong.name = 'Enter a name.'
-    for (const t of types) {
-      const days = draft[`leave:${t.id}`]
-      if (days !== undefined && (days === '' || !(Number(days) >= 0))) { wrong[`leave:${t.id}`] = 'Enter a number, like 9.5'; if (!MAIN_LEAVE.includes(t.id)) setAllLeave(true) }
+    for (const key of Object.keys(draft).filter(isLeave)) {
+      if (draft[key] === '' || !(Number(draft[key]) >= 0)) {
+        const type = key.slice(key.indexOf(':') + 1)
+        wrong[key] = wrong[`leave:${type}`] = 'Enter a number, like 9.5'
+        if (!MAIN_LEAVE.includes(type)) setAllLeave(true)
+      }
     }
     setErrors(wrong)
     if (Object.keys(wrong).length) return setStatus('')
@@ -71,7 +85,7 @@ export default function Person({ uid, db, helpers, leaveTypes, saveStaff, setBal
     // Takes what was saved out of the draft, unless it was changed again meanwhile.
     const settle = (keys) => setDraft((prev) => Object.fromEntries(Object.entries(prev).filter(([k, v]) => !(keys.includes(k) && same(v, sent[k])))))
     try {
-      const details = Object.keys(sent).filter((k) => !k.startsWith('leave:'))
+      const details = Object.keys(sent).filter((k) => !isLeave(k))
       if (details.length) {
         const patch = Object.fromEntries(details.map((k) => [k, sent[k]]))
         for (const k of ['reportsTo', 'startDate', 'birthday', 'avatarUrl']) if (k in patch) patch[k] = patch[k] || null
@@ -79,8 +93,9 @@ export default function Person({ uid, db, helpers, leaveTypes, saveStaff, setBal
         await saveStaff(uid, patch)
         settle(details)
       }
-      for (const key of Object.keys(sent).filter((k) => k.startsWith('leave:'))) {
-        await setBalance(uid, key.slice(6), 'total', Number(sent[key]))
+      for (const key of Object.keys(sent).filter(isLeave)) {
+        const [column, ...type] = key.split(':')
+        await setBalance(uid, type.join(':'), column, Number(sent[key]))
         settle([key])
       }
       setStatus('saved')
@@ -158,16 +173,16 @@ export default function Person({ uid, db, helpers, leaveTypes, saveStaff, setBal
           <div className="panel">
             <h2 className="card-title">Leave</h2>
             <table className="leave-table">
-              <thead><tr><th>Type</th><th className="num">Given</th><th className="num">Taken</th><th className="num">Left</th></tr></thead>
+              <thead><tr><th>Type</th><th className="num">From last year</th><th className="num">This year</th><th className="num">Taken</th><th className="num">Left</th></tr></thead>
               <tbody>
                 {shownTypes.map((t) => {
-                  const key = `leave:${t.id}`, used = db.balances[uid]?.[t.id]?.used || 0
-                  const left = value[key] === '' ? '—' : daysLeft({ total: Number(value[key]), used })
+                  const total = value[`total:${t.id}`], carried = value[`carried:${t.id}`], used = db.balances[uid]?.[t.id]?.used || 0
+                  const left = total === '' || carried === '' ? '—' : daysLeft({ total, carried, used })
                   return (
                     <tr key={t.id}>
-                      <td>{t.label || t.name}{errors[key] && <em className="field-error">{errors[key]}</em>}</td>
-                      <td className="num"><input type="number" min={0} step={0.5} inputMode="decimal" aria-label={`${t.name} given`} aria-invalid={!!errors[key]} value={value[key]}
-                        onChange={(e) => set(key, e.target.value === '' ? '' : Number(e.target.value))} /></td>
+                      <td>{t.label || t.name}{errors[`leave:${t.id}`] && <em className="field-error">{errors[`leave:${t.id}`]}</em>}</td>
+                      <td className="num">{CARRIES.includes(t.id) && daysBox(`carried:${t.id}`, `${t.name} from last year`)}</td>
+                      <td className="num">{daysBox(`total:${t.id}`, `${t.name} this year`)}</td>
                       <td className="num">{used}</td>
                       <td className={`num${left < 0 ? ' c-bad' : ''}`}><strong>{left}</strong></td>
                     </tr>
@@ -176,7 +191,7 @@ export default function Person({ uid, db, helpers, leaveTypes, saveStaff, setBal
               </tbody>
             </table>
             {types.length > MAIN_LEAVE.length && <button type="button" className="link-btn" onClick={() => setAllLeave(!allLeave)}>{allLeave ? 'Show fewer' : `Show ${types.length - shownTypes.length} more leave types`}</button>}
-            <p className="hint">Given is the full number of days. Taken is approved leave.</p>
+            <p className="hint">Left = from last year + this year − taken. Taken is approved leave.</p>
           </div>
           <More title="Hours and break">
             <div className="two-col-form">

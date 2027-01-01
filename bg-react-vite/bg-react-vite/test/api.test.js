@@ -166,6 +166,24 @@ test('leave balances can be part days', async () => {
   assert.equal((await bal()).total, before.total)
 })
 
+test('days from last year count on top of this year', async () => {
+  const set = (field, value, token = t.admin) => call('PUT', '/users/bob/balance', { leaveType: 'Annual Leave', field, value }, token)
+  const bal = async () => (await q(`SELECT total, used, carried FROM leave_balances WHERE user_id='bob' AND leave_type='Annual Leave'`))[0]
+  const before = await bal()
+  assert.equal(before.carried, 0)
+  await set('total', before.used + 2)
+  const start = addDays(today, 60)
+  const ask = () => call('POST', '/leaves', { type: 'Annual Leave', start, end: addDays(start, 2) }, t.bob)
+  assert.equal((await ask()).status, 400, '3 days is more than 2')
+  assert.equal((await set('carried', 1.5, t.bob)).status, 403)
+  assert.equal((await set('carried', 1.5)).status, 200)
+  assert.deepEqual(await bal(), { total: before.used + 2, used: before.used, carried: 1.5 })
+  assert.ok((await ask()).status < 300, '3 days fits in 3.5')
+  await db.query(`DELETE FROM leaves WHERE user_id='bob' AND start_date=$1`, [start])
+  await set('carried', 0); await set('total', before.total)
+  assert.equal((await set('name', 1)).status, 400)
+})
+
 test('corrections keep the original and handle holidays', async () => {
   const day = '2026-12-25'
   const fix = (body, token = t.admin) => call('PUT', `/attendance/carol/${day}`, body, token)
