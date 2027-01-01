@@ -63,3 +63,6 @@ export function compressImage(file, maxWidth = 1200, quality = 0.80) {
 
 // Leave days left. Rounded because days can be part days.
 export const daysLeft = (bal) => Math.round(((bal?.total || 0) - (bal?.used || 0)) * 100) / 100
+
+// Asks first if the screen has edits that haven't been saved.
+export const okToLeave = () => !document.querySelector('.unsaved') || window.confirm('Leave without saving your changes?')
